@@ -34,7 +34,7 @@ Keep API keys and credentials server-side.
 
 ## Implementation Sequence
 0. Environment setup and external API feasibility testing
-1. FastAPI foundation
+1. FastAPI Backend Foundation
 2. Basic Groq itinerary generation endpoint
 3. PostgreSQL and persistence
 4. Research tools, caching and quotas
@@ -89,10 +89,10 @@ Create directories and files only when needed.
 - Handle API failures and quota exhaustion gracefully.
 
 ## Current Phase
-Phase 0: Environment setup and feasibility testing.
+Phase 0 is complete with documented limitations. Phase 1 — FastAPI Backend Foundation is next.
 
-GitHub repository and Python virtual environment are ready.
-External API feasibility has not yet been established.
-
-Do not begin core application implementation until
-Phase 0 acceptance criteria have been satisfied.
+- Groq, Tavily, Wikivoyage and OpenRouteService passed independent and combined API integration tests.
+- Combined itinerary validation failed due to missing source references and unrouted attractions.
+- Improve cost calculation, booking links, itinerary diversity and evidence filtering during implementation.
+- The observed ORS geocoding quota is 3,000 requests.
+- Infrastructure testing is deferred until integration and deployment. Provider terms verification remains pending.
