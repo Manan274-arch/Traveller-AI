@@ -46,6 +46,8 @@ class TripUpdate(BaseModel):
 
 
 class TripResponse(TripCreate):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     created_at: datetime
     updated_at: datetime

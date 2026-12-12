@@ -1,3 +1,4 @@
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,6 +15,10 @@ class Settings(BaseSettings):
     debug: bool = False
     api_prefix: str = "/api/v1"
     cors_origins: list[str] = ["http://localhost:5173"]
+    database_url: SecretStr | None = Field(default=None, validation_alias="DATABASE_URL")
+    database_direct_url: SecretStr | None = Field(
+        default=None, validation_alias="DATABASE_DIRECT_URL"
+    )
 
 
 settings = Settings()

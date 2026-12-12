@@ -1,0 +1,60 @@
+from datetime import date, datetime
+from decimal import Decimal
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from backend.app.db.base import Base
+
+
+class Trip(Base):
+    __tablename__ = "trips"
+    __table_args__ = (
+        sa.CheckConstraint("btrim(origin) <> ''", name="ck_trips_origin_nonblank"),
+        sa.CheckConstraint("btrim(destination) <> ''", name="ck_trips_destination_nonblank"),
+        sa.CheckConstraint("duration_days BETWEEN 1 AND 14", name="ck_trips_duration"),
+        sa.CheckConstraint(
+            "total_budget > 0 AND total_budget < 'Infinity'::numeric",
+            name="ck_trips_budget",
+        ),
+        sa.CheckConstraint("currency ~ '^[A-Z]{3}$'", name="ck_trips_currency"),
+        sa.CheckConstraint("travellers >= 1", name="ck_trips_travellers"),
+        sa.CheckConstraint(
+            "jsonb_typeof(additional_destinations) = 'array'",
+            name="ck_trips_additional_destinations_array",
+        ),
+        sa.CheckConstraint(
+            "jsonb_typeof(travel_preferences) = 'array'",
+            name="ck_trips_travel_preferences_array",
+        ),
+        sa.CheckConstraint(
+            "jsonb_typeof(hard_constraints) = 'array'",
+            name="ck_trips_hard_constraints_array",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
+    origin: Mapped[str] = mapped_column(sa.Text)
+    destination: Mapped[str] = mapped_column(sa.Text)
+    additional_destinations: Mapped[list[str]] = mapped_column(
+        JSONB, server_default=sa.text("'[]'::jsonb")
+    )
+    start_date: Mapped[date | None]
+    duration_days: Mapped[int] = mapped_column(sa.SmallInteger)
+    total_budget: Mapped[Decimal] = mapped_column(sa.Numeric)
+    currency: Mapped[str] = mapped_column(sa.String(3))
+    travellers: Mapped[int] = mapped_column(sa.Integer, server_default=sa.text("1"))
+    travel_preferences: Mapped[list[str]] = mapped_column(
+        JSONB, server_default=sa.text("'[]'::jsonb")
+    )
+    hard_constraints: Mapped[list[str]] = mapped_column(
+        JSONB, server_default=sa.text("'[]'::jsonb")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now(), onupdate=sa.func.now()
+    )

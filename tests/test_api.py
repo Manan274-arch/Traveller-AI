@@ -1,12 +1,17 @@
 from datetime import datetime, timedelta
+from unittest.mock import MagicMock
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
 
 from backend.app.core.config import settings
+from backend.app.db.session import get_db
 from backend.app.main import app
+from backend.app.repositories import trip_repository
 from backend.app.schemas.trip import TripCreate, TripUpdate
 from backend.app.services import trip_service
 
@@ -14,8 +19,28 @@ TRIPS = f"{settings.api_prefix}/trips"
 
 
 @pytest.fixture
-def client(monkeypatch):
-    monkeypatch.setattr(trip_service, "_trips", {})
+def db(monkeypatch):
+    session = MagicMock(spec=Session)
+    trips = {}
+
+    def update_trip(db, trip, changes):
+        for field, value in changes.items():
+            setattr(trip, field, value)
+
+    monkeypatch.setattr(trip_repository, "create_trip", lambda db, trip: trips.update({trip.id: trip}))
+    monkeypatch.setattr(trip_repository, "get_trip", lambda db, trip_id, **kwargs: trips.get(trip_id))
+    monkeypatch.setattr(
+        trip_repository, "list_trips",
+        lambda db, limit, offset: (list(trips.values())[offset:offset + limit], len(trips)),
+    )
+    monkeypatch.setattr(trip_repository, "update_trip", update_trip)
+    monkeypatch.setattr(trip_repository, "delete_trip", lambda db, trip: trips.pop(trip.id))
+    return session
+
+
+@pytest.fixture
+def client(monkeypatch, db):
+    monkeypatch.setitem(app.dependency_overrides, get_db, lambda: db)
     with TestClient(app) as test_client:
         yield test_client
 
@@ -147,13 +172,13 @@ def test_invalid_pagination(client, params):
     assert client.get(TRIPS, params=params).status_code == 422
 
 
-def test_service_validates_merged_trip_before_saving(client, trip_payload):
-    original = trip_service.create_trip(TripCreate.model_validate(trip_payload))
+def test_service_validates_merged_trip_before_saving(db, trip_payload):
+    original = trip_service.create_trip(db, TripCreate.model_validate(trip_payload))
     # Bypass PATCH field validation to exercise the service's merged-record check.
     invalid_changes = TripUpdate.model_construct(duration_days=15)
     with pytest.raises(ValidationError, match="duration_days"):
-        trip_service.update_trip(original.id, invalid_changes)
-    assert trip_service.get_trip(original.id) == original
+        trip_service.update_trip(db, original.id, invalid_changes)
+    assert trip_service.get_trip(db, original.id) == original
 
 
 @pytest.mark.parametrize("method", ["GET", "POST", "PATCH", "DELETE"])
@@ -181,3 +206,19 @@ def test_cors_rejects_unlisted_origin(client):
     )
     assert response.status_code == 400
     assert "access-control-allow-origin" not in response.headers
+
+
+def test_database_failure_is_sanitized(client, db):
+    db.begin.side_effect = OperationalError(None, None, RuntimeError("private details"))
+    response = client.post(
+        TRIPS,
+        json={
+            "origin": "Delhi",
+            "destination": "Goa",
+            "duration_days": 5,
+            "total_budget": "25",
+            "currency": "INR",
+        },
+    )
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Database unavailable."}
