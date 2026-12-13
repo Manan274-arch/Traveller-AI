@@ -2,10 +2,13 @@
 # Traveller AI — Project Instructions
 
 ## Project Objective
-Build a zero-payment agentic AI travel planner that reduces
-travel research time by generating up to three grounded,
-constraint-aware itineraries with estimated costs, sources,
-manual booking links and conversational refinements.
+Build a zero-payment travel planner for domestic Indian travel. Generate one
+grounded itinerary with interchangeable components, source-backed estimates,
+manual booking links and conversational refinements. The INR group budget
+covers accommodation, transportation and food.
+
+[Traveller AI Master Implementation Plan](docs/Traveller_AI_Master_Implementation_Plan.pdf)
+defines the approved scope and implementation sequence.
 
 Do not implement actual bookings, live availability,
 confirmed fares or payment processing.
@@ -33,17 +36,13 @@ Centralize provider configuration and LLM initialization.
 Keep API keys and credentials server-side.
 
 ## Implementation Sequence
-0. Environment setup and external API feasibility testing
-1. FastAPI Backend Foundation
-2. Basic Groq itinerary generation endpoint
-3. PostgreSQL and persistence
-4. Research tools, caching and quotas
-5. LangGraph agent workflow
-6. Advanced itinerary planning and validation
-7. Anonymous sessions and conversational refinements
-8. Frontend
-9. Deployment
-10. Optional voice integration and evaluation
+0–2.5. Feasibility, FastAPI, PostgreSQL and trip requirements foundation
+3. Research tools, caching and quotas
+4. Planning, LangGraph and itinerary versions
+5. Anonymous sessions, conversational discovery and refinements
+6. Frontend
+7. Deployment
+8. Evaluation and optional voice
 
 ## Repository Structure
 backend/app/
@@ -89,10 +88,6 @@ Create directories and files only when needed.
 - Handle API failures and quota exhaustion gracefully.
 
 ## Current Phase
-Phase 0 is complete with documented limitations. Phase 1 — FastAPI Backend Foundation is next.
-
-- Groq, Tavily, Wikivoyage and OpenRouteService passed independent and combined API integration tests.
-- Combined itinerary validation failed due to missing source references and unrouted attractions.
-- Improve cost calculation, booking links, itinerary diversity and evidence filtering during implementation.
-- The observed ORS geocoding quota is 3,000 requests.
-- Infrastructure testing is deferred until integration and deployment. Provider terms verification remains pending.
+The trip requirements foundation is in place through Alembic revision 0002.
+Use the master plan's Phase 3 acceptance criteria when research development is
+authorized. Preserve the feasibility scripts as experiment records.

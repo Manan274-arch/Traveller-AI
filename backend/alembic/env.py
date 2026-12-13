@@ -1,4 +1,5 @@
 from alembic import context
+from sqlalchemy.engine import Connection
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend.app.core.config import settings
@@ -6,6 +7,17 @@ from backend.app.db.models.trip import Trip
 from backend.app.db.session import create_database_engine
 
 target_metadata = Trip.metadata
+
+
+def run_online(connection: Connection) -> None:
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        compare_server_default=True,
+    )
+    with context.begin_transaction():
+        context.run_migrations()
+
 
 if context.is_offline_mode():
     context.configure(
@@ -15,6 +27,8 @@ if context.is_offline_mode():
     )
     with context.begin_transaction():
         context.run_migrations()
+elif (connection := context.config.attributes.get("connection")) is not None:
+    run_online(connection)
 else:
     engine = create_database_engine(settings.database_direct_url or settings.database_url)
     if engine is None:
@@ -22,13 +36,7 @@ else:
 
     try:
         with engine.connect() as connection:
-            context.configure(
-                connection=connection,
-                target_metadata=target_metadata,
-                compare_server_default=True,
-            )
-            with context.begin_transaction():
-                context.run_migrations()
+            run_online(connection)
     except SQLAlchemyError as exc:
         raise SystemExit(f"Database migration failed ({type(exc).__name__}).") from None
     finally:

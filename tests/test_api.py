@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
+
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -12,8 +12,7 @@ from backend.app.core.config import settings
 from backend.app.db.session import get_db
 from backend.app.main import app
 from backend.app.repositories import trip_repository
-from backend.app.schemas.trip import TripCreate, TripUpdate
-from backend.app.services import trip_service
+from backend.app.db.models.trip import Trip
 
 TRIPS = f"{settings.api_prefix}/trips"
 
@@ -47,15 +46,16 @@ def client(monkeypatch, db):
 
 @pytest.fixture
 def trip_payload():
-    return {
+    return {"requirements": {
         "origin": "Delhi",
         "destination": "Goa",
-        "start_date": "2027-01-10",
+        "travel_dates": {"precision": "exact", "start_date": "2027-01-10"},
         "duration_days": 5,
-        "total_budget": "1200.25",
-        "currency": "inr",
-        "hard_constraints": ["No overnight buses"],
-    }
+        "travellers": 2,
+        "budget": {"amount": "1200.25"},
+        "transport": {"return_required": True},
+        "existing_bookings": [],
+    }}
 
 
 @pytest.fixture
@@ -74,26 +74,32 @@ def test_root_and_health(client):
     assert health.json() == {"status": "ok"}
 
 
-def test_create_trip(trip, trip_payload):
-    assert UUID(trip["id"]).version == 4
-    assert trip["origin"] == trip_payload["origin"]
-    assert trip["destination"] == trip_payload["destination"]
-    assert trip["total_budget"] == "1200.25"
-    assert trip["currency"] == "INR"
-    assert trip["travellers"] == 1
-    assert trip["additional_destinations"] == []
-    assert datetime.fromisoformat(trip["created_at"]).utcoffset() == timedelta(0)
-    assert trip["created_at"] == trip["updated_at"]
+def test_create_destination_only_draft(client):
+    response = client.post(TRIPS, json={"requirements": {"destination": "Jaipur"}})
+    assert response.status_code == 201
+    data = response.json()
+    assert UUID(data["id"]).version == 4
+    assert data["status"] == "draft"
+    assert data["requirements"]["destination"] == "Jaipur"
+    assert data["requirements"]["origin"] is None
+    assert data["requirements"]["travellers"] is None
+    assert data["requirements"]["budget"] is None
+    assert datetime.fromisoformat(data["created_at"]).utcoffset() == timedelta(0)
+    assert data["created_at"] == data["updated_at"]
+    assert client.get(f"{TRIPS}/{data['id']}").json() == data
 
 
-def test_retrieve_trip(client, trip):
+def test_retrieve_complete_draft(client, trip):
     response = client.get(f"{TRIPS}/{trip['id']}")
     assert response.status_code == 200
     assert response.json() == trip
+    assert trip["requirements"]["budget"] == {
+        "amount": "1200.25", "currency": "INR", "reserve_rate": None,
+    }
 
 
-def test_paginated_listing(client, trip, trip_payload):
-    second_response = client.post(TRIPS, json={**trip_payload, "destination": "Pune"})
+def test_paginated_listing(client, trip):
+    second_response = client.post(TRIPS, json={"requirements": {"destination": "Pune"}})
     assert second_response.status_code == 201
     for offset, items in enumerate(([trip], [second_response.json()], [])):
         page = client.get(TRIPS, params={"limit": 1, "offset": offset})
@@ -101,32 +107,97 @@ def test_paginated_listing(client, trip, trip_payload):
         assert page.json() == {"items": items, "total": 2, "limit": 1, "offset": offset}
 
 
-def test_partial_update_preserves_omitted_fields(client, trip):
+def test_nested_patch_preserves_unchanged_requirements(client, trip):
     url = f"{TRIPS}/{trip['id']}"
-    response = client.patch(url, json={"duration_days": 7, "travel_preferences": ["Museums"]})
+    response = client.patch(url, json={"requirements": {
+        "duration_days": 7, "preferences": {"interests": ["Museums"]},
+        "budget": {"reserve_rate": "0.10"},
+    }})
     assert response.status_code == 200
     updated = response.json()
-    assert datetime.fromisoformat(updated["updated_at"]) >= datetime.fromisoformat(
-        trip["updated_at"]
-    )
-    assert updated == {
-        **trip,
+    assert updated["requirements"] == {
+        **trip["requirements"],
         "duration_days": 7,
-        "travel_preferences": ["Museums"],
-        "updated_at": updated["updated_at"],
+        "budget": {"amount": "1200.25", "currency": "INR", "reserve_rate": "0.10"},
+        "preferences": {**trip["requirements"]["preferences"], "interests": ["Museums"]},
     }
+    assert updated["created_at"] == trip["created_at"]
     assert client.get(url).json() == updated
     assert client.patch(url, json={}).json() == updated
 
 
-def test_explicit_null_handling(client, trip):
+def test_explicit_null_and_list_replacement(client, trip):
     url = f"{TRIPS}/{trip['id']}"
-    response = client.patch(url, json={"start_date": None})
+    response = client.patch(url, json={"requirements": {"travel_dates": None, "existing_bookings": None}})
     assert response.status_code == 200
-    assert response.json()["start_date"] is None
-    for field in ("destination", "additional_destinations", "total_budget"):
-        assert client.patch(url, json={field: None}).status_code == 422
+    assert response.json()["requirements"]["travel_dates"] is None
+    assert response.json()["requirements"]["existing_bookings"] is None
+    response = client.patch(url, json={"requirements": {"existing_bookings": []}})
+    assert response.json()["requirements"]["existing_bookings"] == []
+    assert client.patch(url, json={"requirements": {"destination": None}}).status_code == 422
     assert client.get(url).json() == response.json()
+
+
+def test_confirmation_and_reconfirmation_after_edit(client, trip):
+    url = f"{TRIPS}/{trip['id']}"
+    response = client.post(f"{url}/confirm")
+    assert response.status_code == 200
+    confirmed = response.json()
+    assert confirmed["status"] == "confirmed"
+    assert client.post(f"{url}/confirm").json() == confirmed
+    assert client.patch(url, json={"requirements": {"travellers": 2}}).json() == confirmed
+    updated = client.patch(url, json={"requirements": {"travellers": 3}}).json()
+    assert updated["status"] == "draft"
+    assert updated["requirements"]["travellers"] == 3
+    assert client.post(f"{url}/confirm").json()["status"] == "confirmed"
+
+
+def test_incomplete_confirmation_returns_actionable_errors(client, trip):
+    url = f"{TRIPS}/{trip['id']}"
+    client.patch(url, json={"requirements": {"origin": None, "existing_bookings": None}})
+    response = client.post(f"{url}/confirm")
+    assert response.status_code == 422
+    assert {tuple(item["loc"]) for item in response.json()["detail"]} == {
+        ("requirements", "origin"), ("requirements", "existing_bookings"),
+    }
+    assert client.get(url).json()["status"] == "draft"
+
+
+def test_merged_validation_error_does_not_write(client, trip):
+    url = f"{TRIPS}/{trip['id']}"
+    draft = client.patch(url, json={"requirements": {
+        "transport": {"intercity": {"return": {"mode": "train"}}},
+    }}).json()
+    response = client.patch(url, json={"requirements": {"transport": {"return_required": False}}})
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["requirements", "transport"]
+    assert client.get(url).json() == draft
+
+
+def test_legacy_review_preserves_original_snapshot(client, db, trip_payload):
+    now = datetime.now().astimezone()
+    legacy = Trip(
+        id=uuid4(), created_at=now, updated_at=now, status="legacy_needs_review",
+        origin="Delhi", destination="Goa", duration_days=5, travellers=2,
+        additional_destinations=["Pune"], total_budget="555.1234", currency="USD",
+        travel_preferences=[], hard_constraints=[],
+    )
+    trip_repository.create_trip(db, legacy)
+    url = f"{TRIPS}/{legacy.id}"
+    original = client.get(url).json()
+    assert original["status"] == "legacy_needs_review"
+    assert original["legacy_requirements"]["currency"] == "USD"
+    assert original["legacy_requirements"]["additional_destinations"] == ["Pune"]
+    assert client.get(TRIPS).json()["items"] == [original]
+    assert client.patch(url, json={}).status_code == 409
+    assert client.post(f"{url}/confirm").status_code == 409
+    reviewed = client.post(f"{url}/review", json=trip_payload)
+    assert reviewed.status_code == 200
+    assert reviewed.json()["id"] == original["id"]
+    assert reviewed.json()["status"] == "draft"
+    assert legacy.legacy_snapshot == original["legacy_requirements"]
+    assert client.post(f"{url}/review", json=trip_payload).status_code == 409
+    assert client.post(f"{url}/confirm").json()["status"] == "confirmed"
 
 
 def test_delete_trip(client, trip):
@@ -142,43 +213,34 @@ def test_delete_trip(client, trip):
     ("trip_id", "expected_status"), [(str(uuid4()), 404), ("not-a-uuid", 422)]
 )
 def test_invalid_trip_lookup(client, method, trip_id, expected_status):
-    kwargs = {"json": {"destination": "Pune"}} if method == "PATCH" else {}
-    response = client.request(method, f"{TRIPS}/{trip_id}", **kwargs)
-    assert response.status_code == expected_status
+    kwargs = {"json": {"requirements": {"destination": "Pune"}}} if method == "PATCH" else {}
+    assert client.request(method, f"{TRIPS}/{trip_id}", **kwargs).status_code == expected_status
 
 
-@pytest.mark.parametrize(
-    "invalid_fields",
-    [
-        {"origin": " "},
-        {"duration_days": 0},
-        {"duration_days": 15},
-        {"total_budget": "0"},
-        {"currency": "US"},
-        {"travellers": 0},
-        {"start_date": "not-a-date"},
-        {"unknown_field": True},
-    ],
-)
+@pytest.mark.parametrize("action", ["confirm", "review"])
+def test_missing_trip_actions(client, action, trip_payload):
+    assert client.post(f"{TRIPS}/{uuid4()}/{action}", json=trip_payload).status_code == 404
+
+
+@pytest.mark.parametrize("invalid_fields", [
+    {"origin": " "},
+    {"duration_days": 0},
+    {"duration_days": 15},
+    {"budget": {"amount": "0"}},
+    {"budget": {"amount": "1000", "currency": "USD"}},
+    {"travellers": 0},
+    {"travel_dates": {"precision": "exact", "start_date": "not-a-date"}},
+    {"additional_destinations": ["Jaipur"]},
+])
 def test_invalid_create_payload(client, trip_payload, invalid_fields):
-    assert client.post(TRIPS, json={**trip_payload, **invalid_fields}).status_code == 422
+    trip_payload["requirements"].update(invalid_fields)
+    assert client.post(TRIPS, json=trip_payload).status_code == 422
     assert client.get(TRIPS).json()["total"] == 0
 
 
-@pytest.mark.parametrize(
-    "params", [{"limit": 0}, {"limit": 101}, {"offset": -1}, {"offset": "invalid"}]
-)
+@pytest.mark.parametrize("params", [{"limit": 0}, {"limit": 101}, {"offset": -1}, {"offset": "invalid"}])
 def test_invalid_pagination(client, params):
     assert client.get(TRIPS, params=params).status_code == 422
-
-
-def test_service_validates_merged_trip_before_saving(db, trip_payload):
-    original = trip_service.create_trip(db, TripCreate.model_validate(trip_payload))
-    # Bypass PATCH field validation to exercise the service's merged-record check.
-    invalid_changes = TripUpdate.model_construct(duration_days=15)
-    with pytest.raises(ValidationError, match="duration_days"):
-        trip_service.update_trip(db, original.id, invalid_changes)
-    assert trip_service.get_trip(db, original.id) == original
 
 
 @pytest.mark.parametrize("method", ["GET", "POST", "PATCH", "DELETE"])
@@ -208,17 +270,46 @@ def test_cors_rejects_unlisted_origin(client):
     assert "access-control-allow-origin" not in response.headers
 
 
-def test_database_failure_is_sanitized(client, db):
+def test_database_failure_is_sanitized(client, db, trip_payload):
     db.begin.side_effect = OperationalError(None, None, RuntimeError("private details"))
-    response = client.post(
-        TRIPS,
-        json={
-            "origin": "Delhi",
-            "destination": "Goa",
-            "duration_days": 5,
-            "total_budget": "25",
-            "currency": "INR",
-        },
-    )
+    response = client.post(TRIPS, json=trip_payload)
     assert response.status_code == 503
     assert response.json() == {"detail": "Database unavailable."}
+
+
+def test_request_validation_does_not_echo_sensitive_input(client):
+    private = "private request value"
+    response = client.post(TRIPS, json={
+        "requirements": {"destination": "Jaipur", "travel_dates": {"precision": private}}
+    })
+    assert response.status_code == 422
+    assert private not in response.text
+    assert response.json()["detail"][0]["type"] == "union_tag_invalid"
+
+
+def test_corrupt_stored_requirements_return_sanitized_error(client, db, trip):
+    row = trip_repository.get_trip(db, UUID(trip["id"]))
+    row.requirements = {"budget": "private stored value"}
+    response = client.get(f"{TRIPS}/{trip['id']}")
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Stored trip requirements cannot be read."}
+
+
+def test_legacy_review_accepts_original_array_values_from_revision_0001(client, db):
+    now = datetime.now().astimezone()
+    row = Trip(
+        id=uuid4(), created_at=now, updated_at=now, status="legacy_needs_review",
+        origin=" Delhi ", destination="Goa", duration_days=5, travellers=2,
+        additional_destinations=[{"name": "Pune"}], total_budget="500", currency="USD",
+        travel_preferences=["  "], hard_constraints=[],
+    )
+    trip_repository.create_trip(db, row)
+    response = client.get(f"{TRIPS}/{row.id}")
+    assert response.status_code == 200
+    original = response.json()["legacy_requirements"]
+    assert original["origin"] == " Delhi "
+    assert original["additional_destinations"] == [{"name": "Pune"}]
+    assert original["travel_preferences"] == ["  "]
+    reviewed = client.post(f"{TRIPS}/{row.id}/review", json={"requirements": {"destination": "Goa"}})
+    assert reviewed.status_code == 200
+    assert row.legacy_snapshot == original

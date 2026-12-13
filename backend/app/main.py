@@ -1,14 +1,20 @@
 import logging
 
 from fastapi import FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DataError, IntegrityError, OperationalError, SQLAlchemyError, TimeoutError
 
 from backend.app.api.router import api_router
 from backend.app.core.config import settings
-from backend.app.core.exceptions import DatabaseUnavailableError, TripNotFoundError
+from backend.app.core.exceptions import (
+    DatabaseUnavailableError,
+    StoredTripDataError,
+    TripNotFoundError,
+    TripRequirementsValidationError,
+    TripStateConflictError,
+)
 
 logging.basicConfig(level=logging.DEBUG if settings.debug else logging.INFO)
 
@@ -41,6 +47,40 @@ async def handle_database_error(request: Request, exc: Exception) -> JSONRespons
     if isinstance(exc, (DataError, IntegrityError)):
         return JSONResponse(status_code=422, content={"detail": "Trip data cannot be stored."})
     return JSONResponse(status_code=500, content={"detail": "Database operation failed."})
+
+
+@app.exception_handler(TripStateConflictError)
+async def handle_trip_state_conflict(request: Request, exc: TripStateConflictError) -> JSONResponse:
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
+@app.exception_handler(TripRequirementsValidationError)
+async def handle_trip_requirements_error(
+    request: Request, exc: TripRequirementsValidationError
+) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": exc.details})
+
+
+@app.exception_handler(RequestValidationError)
+async def handle_request_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
+    details = [
+        {
+            "loc": error["loc"],
+            "type": error["type"],
+            "msg": (
+                "Value does not match a supported variant."
+                if error["type"] == "union_tag_invalid"
+                else error["msg"]
+            ),
+        }
+        for error in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": details})
+
+
+@app.exception_handler(StoredTripDataError)
+async def handle_stored_trip_data_error(request: Request, exc: StoredTripDataError) -> JSONResponse:
+    return JSONResponse(status_code=500, content={"detail": "Stored trip requirements cannot be read."})
 
 
 @app.get("/", summary="Get application information")

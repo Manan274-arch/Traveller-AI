@@ -4,6 +4,12 @@ venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
 
 # Environment variables and secrets
 .env
@@ -13,10 +19,12 @@ __pycache__/
 # Frontend
 node_modules/
 dist/
+build/
 
 # IDE
 .vscode/
 .idea/
+*.code-workspace
 
 # Logs
 *.log

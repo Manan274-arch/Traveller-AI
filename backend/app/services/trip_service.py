@@ -1,12 +1,32 @@
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from backend.app.core.exceptions import TripNotFoundError
+from backend.app.core.exceptions import (
+    StoredTripDataError,
+    TripNotFoundError,
+    TripRequirementsValidationError,
+    TripStateConflictError,
+)
 from backend.app.db.models.trip import Trip
 from backend.app.repositories import trip_repository
-from backend.app.schemas.trip import TripCreate, TripListResponse, TripResponse, TripUpdate
+from backend.app.schemas.trip import (
+    ConfirmedTripRequirements,
+    LegacyTripRequirements,
+    LegacyTripResponse,
+    TripConfirmedResponse,
+    TripDraftCreate,
+    TripDraftResponse,
+    TripDraftUpdate,
+    TripRequirementsDraft,
+    TripRequirementsListResponse,
+    TripRequirementsResponse,
+    TripStatus,
+    apply_trip_requirements_patch,
+    confirm_trip_requirements,
+)
 
 
 def _require_trip(db: Session, trip_id: UUID, *, for_update: bool = False) -> Trip:
@@ -16,49 +36,154 @@ def _require_trip(db: Session, trip_id: UUID, *, for_update: bool = False) -> Tr
     return trip
 
 
-def create_trip(db: Session, requirements: TripCreate) -> TripResponse:
+def _requirements_columns(draft: TripRequirementsDraft) -> dict:
+    nested = draft.model_dump(
+        mode="json",
+        exclude={
+            "destination": True, "origin": True, "duration_days": True,
+            "travellers": True, "budget": {"amount", "currency"},
+        },
+    )
+    return {
+        "destination": draft.destination,
+        "origin": draft.origin,
+        "duration_days": draft.duration_days,
+        "travellers": draft.travellers,
+        "total_budget": draft.budget.amount if draft.budget is not None else None,
+        "currency": draft.budget.currency if draft.budget is not None else None,
+        "requirements": nested,
+    }
+
+
+def _read_requirements(trip: Trip) -> dict:
+    if not isinstance(trip.requirements, dict):
+        raise StoredTripDataError
+    nested = trip.requirements.copy()
+    if trip.total_budget is not None:
+        budget = nested.get("budget")
+        if budget is not None and not isinstance(budget, dict):
+            raise StoredTripDataError
+        nested["budget"] = {
+            **(budget or {}),
+            "amount": trip.total_budget,
+            "currency": trip.currency,
+        }
+    return {
+        **nested,
+        "destination": trip.destination,
+        "origin": trip.origin,
+        "duration_days": trip.duration_days,
+        "travellers": trip.travellers,
+    }
+
+
+def _stored_draft(trip: Trip) -> TripRequirementsDraft:
+    try:
+        return TripRequirementsDraft.model_validate(_read_requirements(trip))
+    except ValidationError:
+        raise StoredTripDataError from None
+
+
+def _stored_legacy(trip: Trip) -> LegacyTripRequirements:
+    try:
+        return LegacyTripRequirements.model_validate(trip)
+    except ValidationError:
+        raise StoredTripDataError from None
+
+
+def _response(trip: Trip) -> TripRequirementsResponse:
+    common = {"id": trip.id, "created_at": trip.created_at, "updated_at": trip.updated_at}
+    if trip.status == TripStatus.LEGACY_NEEDS_REVIEW:
+        legacy = _stored_legacy(trip)
+        reasons = ["Confirm the current requirements and covered-expense budget scope."]
+        if legacy.currency != "INR":
+            reasons.append("The original currency is not INR.")
+        if legacy.additional_destinations:
+            reasons.append("The original trip includes additional destinations.")
+        return LegacyTripResponse(**common, legacy_requirements=legacy, review_reasons=reasons)
+    if trip.status == TripStatus.CONFIRMED:
+        try:
+            requirements = ConfirmedTripRequirements.model_validate(_read_requirements(trip))
+        except ValidationError:
+            raise StoredTripDataError from None
+        return TripConfirmedResponse(**common, requirements=requirements)
+    return TripDraftResponse(**common, requirements=_stored_draft(trip))
+
+
+def _update(db: Session, trip: Trip, changes: dict) -> TripRequirementsResponse:
+    trip_repository.update_trip(db, trip, {**changes, "updated_at": datetime.now(UTC)})
+    return _response(trip)
+
+
+def create_trip(db: Session, request: TripDraftCreate) -> TripDraftResponse:
     with db.begin():
         now = datetime.now(UTC)
         trip = Trip(
-            **requirements.model_dump(),
+            **_requirements_columns(request.requirements),
             id=uuid4(),
+            status=TripStatus.DRAFT,
             created_at=now,
             updated_at=now,
         )
         trip_repository.create_trip(db, trip)
-        response = TripResponse.model_validate(trip)
-    return response
+        return TripDraftResponse(
+            id=trip.id, created_at=now, updated_at=now, requirements=request.requirements
+        )
 
 
-def get_trip(db: Session, trip_id: UUID) -> TripResponse:
-    return TripResponse.model_validate(_require_trip(db, trip_id))
+def get_trip(db: Session, trip_id: UUID) -> TripRequirementsResponse:
+    return _response(_require_trip(db, trip_id))
 
 
-def list_trips(db: Session, limit: int, offset: int) -> TripListResponse:
+def list_trips(db: Session, limit: int, offset: int) -> TripRequirementsListResponse:
     trips, total = trip_repository.list_trips(db, limit, offset)
-    return TripListResponse(
-        items=[TripResponse.model_validate(trip) for trip in trips],
-        total=total,
-        limit=limit,
-        offset=offset,
+    return TripRequirementsListResponse(
+        items=[_response(trip) for trip in trips], total=total, limit=limit, offset=offset,
     )
 
 
-def update_trip(db: Session, trip_id: UUID, changes: TripUpdate) -> TripResponse:
+def update_trip(db: Session, trip_id: UUID, changes: TripDraftUpdate) -> TripRequirementsResponse:
     with db.begin():
         trip = _require_trip(db, trip_id, for_update=True)
-        current = TripResponse.model_validate(trip)
-        updates = changes.model_dump(exclude_unset=True)
-        if not updates:
-            return current
+        if trip.status == TripStatus.LEGACY_NEEDS_REVIEW:
+            raise TripStateConflictError("Review the legacy requirements before editing this trip.")
+        current = _stored_draft(trip)
+        try:
+            updated = apply_trip_requirements_patch(current, changes)
+        except ValidationError as exc:
+            raise TripRequirementsValidationError(exc) from None
+        if current == updated:
+            return _response(trip)
+        # Any changed requirements invalidate confirmation of that snapshot.
+        return _update(db, trip, {**_requirements_columns(updated), "status": TripStatus.DRAFT})
 
-        merged = current.model_dump()
-        merged.update(updates, updated_at=datetime.now(UTC))
-        response = TripResponse.model_validate(merged)
-        trip_repository.update_trip(
-            db, trip, response.model_dump(include={*updates, "updated_at"})
-        )
-    return response
+
+def review_legacy_trip(db: Session, trip_id: UUID, request: TripDraftCreate) -> TripRequirementsResponse:
+    with db.begin():
+        trip = _require_trip(db, trip_id, for_update=True)
+        if trip.status != TripStatus.LEGACY_NEEDS_REVIEW:
+            raise TripStateConflictError("Only trips awaiting legacy review can be reviewed.")
+        legacy = _stored_legacy(trip)
+        return _update(db, trip, {
+            **_requirements_columns(request.requirements),
+            "status": TripStatus.DRAFT,
+            "legacy_snapshot": legacy.model_dump(mode="json"),
+        })
+
+
+def confirm_trip(db: Session, trip_id: UUID) -> TripRequirementsResponse:
+    with db.begin():
+        trip = _require_trip(db, trip_id, for_update=True)
+        if trip.status == TripStatus.LEGACY_NEEDS_REVIEW:
+            raise TripStateConflictError("Review the legacy requirements before confirming this trip.")
+        if trip.status == TripStatus.CONFIRMED:
+            return _response(trip)
+        draft = _stored_draft(trip)
+        try:
+            confirm_trip_requirements(draft)
+        except ValidationError as exc:
+            raise TripRequirementsValidationError(exc) from None
+        return _update(db, trip, {"status": TripStatus.CONFIRMED})
 
 
 def delete_trip(db: Session, trip_id: UUID) -> None:
