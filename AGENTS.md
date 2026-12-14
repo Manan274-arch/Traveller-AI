@@ -45,14 +45,18 @@ Keep API keys and credentials server-side.
 8. Evaluation and optional voice
 
 ## Repository Structure
-backend/app/
-    api/
+api/
+    routes/
+src/
+    core/
     schemas/
-    db/
-    repositories/
     services/
-    agent/
+    research/
     tools/
+db/
+    alembic/
+    models/
+    repositories/
 frontend/
 feasibility/
 tests/
@@ -88,6 +92,6 @@ Create directories and files only when needed.
 - Handle API failures and quota exhaustion gracefully.
 
 ## Current Phase
-The trip requirements foundation is in place through Alembic revision 0002.
-Use the master plan's Phase 3 acceptance criteria when research development is
-authorized. Preserve the feasibility scripts as experiment records.
+Phase 3 research is complete through Alembic revision 0003. The Phase 3.5
+repository layout and commands are documented in the README. Preserve the
+feasibility scripts as experiment records.

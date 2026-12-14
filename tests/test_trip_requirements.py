@@ -5,8 +5,8 @@ from uuid import uuid4
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from backend.app.db.models.trip import Trip
-from backend.app.schemas.trip import (
+from db.models.trip import Trip
+from src.schemas.trip import (
     InferredField,
     TripDraftCreate,
     TripDraftUpdate,

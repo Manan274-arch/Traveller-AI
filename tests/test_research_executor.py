@@ -2,10 +2,10 @@ from datetime import date
 
 import pytest
 
-from backend.app.research.evidence import PassageChoices, Rejection, ResearchKind
-from backend.app.research.executor import ResearchExecutor, ResearchTask, needs, validate_plan
-from backend.app.schemas.trip import ConfirmedTripRequirements
-from backend.app.tools.providers import (
+from src.research.evidence import PassageChoices, Rejection, ResearchKind
+from src.research.executor import ResearchExecutor, ResearchTask, needs, validate_plan
+from src.schemas.trip import ConfirmedTripRequirements
+from src.tools.providers import (
     Operation, PlacesResponse, ProviderError, SearchResponse, WikiPage,
 )
 
@@ -108,8 +108,8 @@ def test_full_plan_includes_all_nine_tasks(requirements):
 
 def test_executor_uses_cache_and_bounds_gap_research(requirements, monkeypatch):
     # This test isolates task execution; separate geography fixtures cover actual location matching.
-    from backend.app.research import executor
-    from backend.app.research.geography import LocationResult
+    from src.research import executor
+    from src.research.geography import LocationResult
 
     monkeypatch.setattr(executor, "locate", lambda *_: LocationResult(status="unresolved"))
     providers = FakeProviders()
@@ -140,8 +140,8 @@ def test_executor_rejects_private_address_before_provider_io(requirements):
 
 
 def test_qualified_destination_is_valid_for_geography_but_keeps_route_city_name(requirements):
-    from backend.app.research.executor import public_city_name, public_query
-    from backend.app.research.geography import DestinationContext
+    from src.research.executor import public_city_name, public_query
+    from src.research.geography import DestinationContext
 
     raw = requirements.model_dump(by_alias=True)
     raw["destination"] = "Example Village, Karnataka"
@@ -192,8 +192,8 @@ def test_ambiguous_destination_serializes_candidates_and_stops_research(requirem
 
 
 def test_empty_search_uses_one_alternative_and_preserves_partial_evidence(requirements, monkeypatch):
-    from backend.app.research import executor as module
-    from backend.app.research.geography import LocationResult
+    from src.research import executor as module
+    from src.research.geography import LocationResult
 
     class EmptyFirst(FakeProviders):
         def search(self, query):
@@ -256,7 +256,7 @@ def case_source(label, heading, body):
                          ids=[case[0] for case in PASSAGE_CASES])
 def test_annotated_passage_cases(label, kind, claim, old_entity, entity, body, heading, supported):
     from pydantic import HttpUrl
-    from backend.app.research.evidence import ClaimType, source_passages
+    from src.research.evidence import ClaimType, source_passages
 
     executor = ResearchExecutor(FakeProviders(), MemoryCache())
     title, url, content = case_source(label, heading, body)
@@ -277,8 +277,8 @@ def test_annotated_passage_cases(label, kind, claim, old_entity, entity, body, h
 
 def test_extract_replaces_gap_search_only_for_relevant_insufficient_snippets():
     from pydantic import HttpUrl
-    from backend.app.research.evidence import ClaimType
-    from backend.app.tools.providers import ExtractResponse
+    from src.research.evidence import ClaimType
+    from src.tools.providers import ExtractResponse
 
     class ExtractProvider(FakeProviders):
         def extract(self, urls):
@@ -371,7 +371,7 @@ def test_geoapify_accommodation_pages_deduplicate_and_preserve_unknown_requireme
 
 def test_vehicle_package_keeps_price_hours_and_distance():
     from pydantic import HttpUrl
-    from backend.app.research.evidence import ClaimType, source_passages
+    from src.research.evidence import ClaimType, source_passages
 
     worker = ResearchExecutor(FakeProviders(), MemoryCache())
     doc = worker._document(HttpUrl("https://example.com/cabs"), Operation.TAVILY,
@@ -391,7 +391,7 @@ def test_vehicle_package_keeps_price_hours_and_distance():
 ])
 def test_ticket_recovery_rejects_unsupported_scope(text):
     from pydantic import HttpUrl
-    from backend.app.research.evidence import ClaimType, source_passages
+    from src.research.evidence import ClaimType, source_passages
 
     worker = ResearchExecutor(FakeProviders(), MemoryCache())
     doc = worker._document(HttpUrl("https://example.com/rail"), Operation.TAVILY, "Delhi to Jaipur train", text)
@@ -414,7 +414,7 @@ def test_food_recovery_rejects_wrong_city_and_bundled_price(text):
 
 def test_destination_name_is_not_a_lodging_candidate():
     from pydantic import HttpUrl
-    from backend.app.research.evidence import ClaimType, source_passages
+    from src.research.evidence import ClaimType, source_passages
 
     worker = ResearchExecutor(FakeProviders(), MemoryCache())
     doc = worker._document(HttpUrl("https://example.com/jaipur"), Operation.TAVILY,
@@ -424,7 +424,7 @@ def test_destination_name_is_not_a_lodging_candidate():
 
 
 def test_generic_sight_labels_are_not_place_names():
-    from backend.app.research.executor import named_attraction
+    from src.research.executor import named_attraction
 
     assert not named_attraction("wax museum on Indian culture")
     assert not named_attraction("heritage museum")
@@ -452,7 +452,7 @@ def test_structured_sights_allow_itinerary_with_unknown_food_budget(requirements
 
 def test_nightly_category_heading_retains_stated_unit():
     from pydantic import HttpUrl
-    from backend.app.research.evidence import ClaimType, source_passages
+    from src.research.evidence import ClaimType, source_passages
 
     worker = ResearchExecutor(FakeProviders(), MemoryCache())
     doc = worker._document(HttpUrl("https://example.com/jaipur"), Operation.TAVILY,
@@ -465,7 +465,7 @@ def test_nightly_category_heading_retains_stated_unit():
 
 def test_semantic_follow_up_requires_a_verbatim_grounded_span(requirements):
     from pydantic import HttpUrl
-    from backend.app.research.evidence import ClaimType
+    from src.research.evidence import ClaimType
 
     class ModelProvider(FakeProviders):
         def structured(self, schema, system, payload, *, max_tokens):

@@ -3,8 +3,8 @@ import json
 import httpx
 import pytest
 
-from backend.app.core.config import ProviderSettings
-from backend.app.tools.providers import Operation, ProviderError, Providers
+from src.core.config import ProviderSettings
+from src.tools.providers import Operation, ProviderError, Providers
 
 
 class Meter:
@@ -21,7 +21,7 @@ class Meter:
 
 
 def test_tavily_retries_transient_errors_and_counts_attempts(monkeypatch):
-    monkeypatch.setattr("backend.app.tools.providers.time.sleep", lambda _: None)
+    monkeypatch.setattr("src.tools.providers.time.sleep", lambda _: None)
     meter = Meter()
 
     def responder(request):
@@ -90,8 +90,8 @@ def test_provider_reports_invalid_json_shape():
 
 
 def test_routing_contract_checks_segment_waypoints_and_fallback():
-    from backend.app.research.geography import route, validate_matrix, validate_route
-    from backend.app.tools.providers import DirectionsResponse, MatrixResponse
+    from src.research.geography import route, validate_matrix, validate_route
+    from src.tools.providers import DirectionsResponse, MatrixResponse
 
     points = [(75.82, 26.92), (75.821, 26.92)]
     response = DirectionsResponse.model_validate({"features": [{
@@ -115,7 +115,7 @@ def test_routing_contract_checks_segment_waypoints_and_fallback():
 
 
 def test_wrong_city_matches_trigger_geoapify_fallback():
-    from backend.app.research.geography import DestinationContext, EntityQuery, locate
+    from src.research.geography import DestinationContext, EntityQuery, locate
 
     meter = Meter()
 
@@ -140,8 +140,8 @@ def test_wrong_city_matches_trigger_geoapify_fallback():
 
 
 def test_exact_indian_village_can_be_verified_without_accepting_a_different_name():
-    from backend.app.research.geography import validate_destination
-    from backend.app.tools.providers import PlacesResponse
+    from src.research.geography import validate_destination
+    from src.tools.providers import PlacesResponse
 
     features = PlacesResponse.model_validate({"features": [{
         "properties": {"name": "Example Village", "country_code": "in",
@@ -153,8 +153,8 @@ def test_exact_indian_village_can_be_verified_without_accepting_a_different_name
 
 
 def test_region_qualifier_resolves_only_the_requested_domestic_locality():
-    from backend.app.research.geography import validate_destination
-    from backend.app.tools.providers import PlacesResponse
+    from src.research.geography import validate_destination
+    from src.tools.providers import PlacesResponse
 
     features = PlacesResponse.model_validate({"features": [{
         "properties": {"name": "Example Town", "country_code": country,
@@ -175,7 +175,7 @@ def test_region_qualifier_resolves_only_the_requested_domestic_locality():
 
 def test_groq_structured_contract_and_usage_are_accounted():
     from pydantic import BaseModel
-    from backend.app.research.evidence import PassageChoices
+    from src.research.evidence import PassageChoices
 
     meter = Meter()
     usage = []
@@ -220,8 +220,8 @@ def test_open_meteo_declines_out_of_horizon_before_accounting():
 
 
 def test_lodging_geocode_requires_address_match_and_rejects_ambiguity():
-    from backend.app.research.geography import DestinationContext, EntityQuery, match_location
-    from backend.app.tools.providers import PlacesResponse
+    from src.research.geography import DestinationContext, EntityQuery, match_location
+    from src.tools.providers import PlacesResponse
 
     context = DestinationContext(city="Jaipur", region="Rajasthan", centroid=(75.82, 26.92),
                                  bounds=(75.60, 26.70, 76, 27.10))

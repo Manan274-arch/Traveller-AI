@@ -14,9 +14,22 @@ generation remains a later phase.
 [Master implementation plan](docs/Traveller_AI_Master_Implementation_Plan.pdf)
 defines the product scope and roadmap.
 
-Run the backend with `python -m uvicorn backend.app.main:app --reload` from the
-repository root. Run tests with `python -m pytest`. The PostgreSQL tests use
-temporary schemas and run only when `TEST_DATABASE_URL` is set.
+## Local development
+
+From the repository root, install dependencies with
+`python -m pip install -r requirements-dev.txt` and copy `.env.example` to
+`.env` for local settings. Set `DATABASE_URL` for trip persistence.
+
+- Start FastAPI with `python -m uvicorn api.main:app --reload`.
+- Check the database revision with `python -m alembic current`.
+- Apply migrations to the configured database with `python -m alembic upgrade head`.
+  Alembic uses `DATABASE_DIRECT_URL` when set and falls back to `DATABASE_URL`.
+- Run tests with `python -m pytest`. PostgreSQL tests use temporary schemas
+  and run only when `TEST_DATABASE_URL` is set.
+
+The FastAPI entry point and routes live in `api/`. Shared contracts, services,
+and research live in `src/`. PostgreSQL access and migration history live in
+`db/`. The commands here reflect the current layout.
 
 The research executor requires Alembic revision `0003` and the corresponding
 provider credentials in the backend environment. Durable public research

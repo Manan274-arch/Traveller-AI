@@ -13,14 +13,14 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from backend.app.core.exceptions import TripNotFoundError
-from backend.app.db.models.trip import Trip
-from backend.app.db.session import create_database_engine
-from backend.app.repositories import trip_repository
-from backend.app.schemas.trip import TripDraftCreate, TripDraftUpdate
-from backend.app.services import trip_service
+from src.core.exceptions import TripNotFoundError
+from db.models.trip import Trip
+from db.session import create_database_engine
+from db.repositories import trip_repository
+from src.schemas.trip import TripDraftCreate, TripDraftUpdate
+from src.services import trip_service
 
-ALEMBIC_INI = Path(__file__).resolve().parents[1] / "backend" / "alembic.ini"
+ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
 
 
 @pytest.fixture

@@ -5,12 +5,12 @@ from alembic import command
 from sqlalchemy import inspect
 from sqlalchemy.orm import sessionmaker
 
-from backend.app.repositories.research_quota import QuotaStore, RunQuotaError
-from backend.app.repositories.research_store import ResearchStore
-from backend.app.research.evidence import (
+from db.repositories.research_quota import QuotaStore, RunQuotaError
+from db.repositories.research_store import ResearchStore
+from src.research.evidence import (
     ClaimProposal, EvidencePool, PublicDocument, Rejection, ResearchKind, Source, assess_claim, ground_claim, screen,
 )
-from backend.app.tools.providers import Operation, ProviderError
+from src.tools.providers import Operation, ProviderError
 from test_trip_postgres import migration_config, postgres_database  # shared isolated fixture
 
 

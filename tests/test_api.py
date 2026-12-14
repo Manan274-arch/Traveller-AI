@@ -8,11 +8,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from backend.app.core.config import settings
-from backend.app.db.session import get_db
-from backend.app.main import app
-from backend.app.repositories import trip_repository
-from backend.app.db.models.trip import Trip
+from src.core.config import settings
+from db.session import get_db
+from api.main import app
+from db.repositories import trip_repository
+from db.models.trip import Trip
 
 TRIPS = f"{settings.api_prefix}/trips"
 
