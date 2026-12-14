@@ -49,6 +49,11 @@ def public_city_name(value: str) -> bool:
 
 
 def named_attraction(value: str) -> bool:
+    if re.fullmatch(
+        r"sunrise|sunset(?: view)?|lake|chariot|viewpoint|lookout|park|road\b.*|"
+        r"scenic spot|photo spot|tourist information|parking|entrance", compact(value), re.I
+    ):
+        return False
     return bool(normalized(value) and not re.fullmatch(
         r"(?:(?:wax|heritage|history|local|art|science|culture|city)\s+)?"
         r"(?:museums?|forts?|temples?|palaces?|attractions?|tourist sites?)(?:\s+on\s+.+)?",

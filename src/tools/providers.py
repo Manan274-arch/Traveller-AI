@@ -277,7 +277,7 @@ class Providers:
         operation = Operation.GEOAPIFY
         return self._request(operation, PlacesResponse, "GET", "https://api.geoapify.com/v2/places",
                              params={"categories": ("accommodation.hotel,accommodation.guest_house"
-                                                    if accommodation else "tourism.sights,tourism.attraction"),
+                                                    if accommodation else "beach,tourism.sights,tourism.attraction"),
                                      "filter": "rect:" + ",".join(map(str, bounds)), "limit": 20,
                                      "apiKey": self._key(operation, self.config.geoapify_api_key)})
 

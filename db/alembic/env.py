@@ -4,7 +4,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from src.core.config import settings
 from db.base import Base
-from db.models import research, trip  # Register model tables on Base.metadata.
+from db.models import itinerary, research, trip  # Register model tables on Base.metadata.
 from db.session import create_database_engine
 
 target_metadata = Base.metadata
