@@ -3,10 +3,11 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend.app.core.config import settings
-from backend.app.db.models.trip import Trip
+from backend.app.db.base import Base
+from backend.app.db.models import research, trip
 from backend.app.db.session import create_database_engine
 
-target_metadata = Trip.metadata
+target_metadata = Base.metadata
 
 
 def run_online(connection: Connection) -> None:

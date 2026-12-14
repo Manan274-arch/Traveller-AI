@@ -5,3 +5,5 @@ uvicorn==0.56.0
 SQLAlchemy==2.1.10
 psycopg[binary]==3.3.10
 Alembic==1.20.1
+httpx==0.29.0
+langchain-groq==1.2.1
