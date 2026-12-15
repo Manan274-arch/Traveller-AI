@@ -16,7 +16,7 @@ export const fixture: Itinerary = {
     travel_dates: { precision: 'exact', start_date: '2027-02-10' }, budget: null, transport: null, accommodation: null,
     existing_bookings: [], preferences: { interests: [], pace: null, comfort: null, spending_priorities: [], notes: [] }, hard_constraints: [],
   },
-  accommodation: hotel, accommodation_alternatives: [], intercity: [], local_modes: ['public_transport'],
+  accommodation: hotel, attraction_alternatives: [{ ...fort, id: "jantar", name: "Jantar Mantar" }], accommodation_alternatives: [], intercity: [], local_modes: ['public_transport'],
   days: [
     { number: 1, date: '2027-02-10', theme: 'Pink City heritage', activities: [
       { kind: 'transfer', title: 'Travel and buffer', start_minute: 850, end_minute: 900, attraction: null },

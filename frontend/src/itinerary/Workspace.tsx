@@ -2,10 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, BedDouble, CalendarDays, Clock3, ExternalLink, MapPin, Route, TrainFront, Users, Utensils } from 'lucide-react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api, ApiError, errorMessage } from '../api'
-import type { Activity, Evidence, ItineraryDay, ItineraryResult, RouteLeg } from '../contracts'
+import type { Activity, Attraction, Evidence, ItineraryDay, ItineraryResult, RouteLeg, Turn } from '../contracts'
 import { Loading, Notice } from '../ui'
 import { AccommodationPanel } from './AccommodationPanel'
 import { BudgetPanel } from './BudgetPanel'
+import type { ReactNode } from 'react'
+import { TripAssistant } from './TripAssistant'
+import { TripHistory } from './TripHistory'
+import { PaceChange, ReplaceAttraction } from './PlanChanges'
 import { TransportPanel } from './TransportPanel'
 import { isSaved, workspaceError, type SavedItinerary, type Save } from './workspaceData'
 import ItineraryMap from './ItineraryMap'
@@ -51,8 +55,8 @@ function Leg({ leg, names, transit }: { leg: RouteLeg; names: Map<string, string
   </div>
 }
 
-function Timeline({ day, names, evidence, selected, select, transit }: {
-  day: ItineraryDay; names: Map<string, string>; evidence: Evidence[]; selected: string | null; select: (id: string) => void; transit: boolean
+function Timeline({ day, names, evidence, selected, select, transit, replace }: {
+  day: ItineraryDay; names: Map<string, string>; evidence: Evidence[]; selected: string | null; select: (id: string) => void; transit: boolean; replace?: (attraction: Attraction) => ReactNode
 }) {
   let legIndex = 0
   let visitIndex = 0
@@ -67,16 +71,16 @@ function Timeline({ day, names, evidence, selected, select, transit }: {
         const place = activity.attraction
         const number = place && activity.kind === 'visit' ? ++visitIndex : null
         return <ActivityRow key={index} activity={activity} leg={leg} number={number} selected={Boolean(place && selected === place.id)}
-          select={select} names={names} transit={transit} evidence={evidence} />
+          select={select} names={names} transit={transit} evidence={evidence} replace={replace} />
       })}</ol>
       {day.routes.slice(legIndex).map((leg, i) => <Leg key={i} leg={leg} names={names} transit={transit} />)}
     </div>
   </section>
 }
 
-function ActivityRow({ activity, leg, number, selected, select, names, transit, evidence }: {
+function ActivityRow({ activity, leg, number, selected, select, names, transit, evidence, replace }: {
   activity: Activity; leg?: RouteLeg; number: number | null; selected: boolean; select: (id: string) => void
-  names: Map<string, string>; transit: boolean; evidence: Evidence[]
+  names: Map<string, string>; transit: boolean; evidence: Evidence[]; replace?: (attraction: Attraction) => ReactNode
 }) {
   const { attraction } = activity
   const Icon = icons[activity.kind]
@@ -96,14 +100,17 @@ function ActivityRow({ activity, leg, number, selected, select, names, transit, 
       ].filter(Boolean).join(' · ')}</p>}
       {leg && <Leg leg={leg} names={names} transit={transit} />}
       {attraction && <Sources entries={evidence.filter(item => attraction.evidence_ids.includes(item.id))} />}
+      {attraction && replace?.(attraction)}
     </div>
   </li>
 }
 
 const sections = { itinerary: 'Itinerary', budget: 'Budget', accommodation: 'Accommodation', transport: 'Transport' } as const
 
-function ItineraryView({ result, id, save, busy, reload, stale }: {
+function ItineraryView({ result, id, save, busy, reload, stale, current, viewed, view, restore, send, feedback }: {
   result: SavedItinerary; id: string; save: Save; busy: boolean; reload: () => void; stale: boolean
+  current: number; viewed?: number; view: (version?: number) => void; restore: (version: number) => Promise<void>;
+  send: (message: string) => Promise<Turn>; feedback: string
 }) {
   const data = result.itinerary
   const [query, setQuery] = useSearchParams()
@@ -111,7 +118,8 @@ function ItineraryView({ result, id, save, busy, reload, stale }: {
   const section = Object.keys(sections).includes(requested ?? '') ? requested as keyof typeof sections : 'itinerary'
   const [dayIndex, setDayIndex] = useState(0)
   const [selected, setSelected] = useState<string | null>(null)
-  const day = data.days[dayIndex]
+  const readOnly = viewed !== undefined && viewed !== current
+  const day = data.days[Math.min(dayIndex, data.days.length - 1)]
   const req = data.requirements
   const names = new Map(day?.activities.flatMap(item => item.attraction ? [[item.attraction.id, item.attraction.name] as const] : []))
   if (data.accommodation) names.set('hotel:' + data.accommodation.provider_id, data.accommodation.name)
@@ -142,22 +150,39 @@ function ItineraryView({ result, id, save, busy, reload, stale }: {
     </header>
     <nav className="workspace-sections" aria-label="Workspace sections">
       {Object.entries(sections).map(([key, title]) => <button type="button" key={key}
-        aria-current={section === key ? 'page' : undefined} onClick={() => setQuery(key === 'itinerary' ? {} : { section: key })}>{title}</button>)}
+        aria-current={section === key ? 'page' : undefined} onClick={() => setQuery(old => {
+          const next = new URLSearchParams(old)
+          if (key === 'itinerary') next.delete('section')
+          else next.set('section', key)
+          return next
+        })}>{title}</button>)}
     </nav>
     {stale && <Notice>The saved itinerary has changed. <button className="text-button" onClick={reload}>Load latest version</button></Notice>}
-    <div hidden={section !== 'accommodation'}>
-      <AccommodationPanel key={result.version} id={id} snapshot={result} />
+    {readOnly && <div className="missing" role="status">You are viewing historical version {viewed}. This version is read-only.{' '}
+      <button className="text-button" onClick={() => view()}>Return to current itinerary</button>
+    </div>}
+    {feedback && !readOnly && <p className="success-feedback" role="status">{feedback}</p>}
+    <div className="workspace-tools">
+      <TripHistory id={id} current={current} viewed={viewed} view={view} restore={restore} busy={busy} />
+      {!readOnly && <TripAssistant id={id} busy={busy} send={send} />}
     </div>
-    {section === 'budget' && <BudgetPanel id={id} snapshot={result} save={save} busy={busy} />}
-    {section === 'transport' && <TransportPanel id={id} snapshot={result} save={save} busy={busy} />}
+    <div hidden={section !== 'accommodation'}>
+      <AccommodationPanel id={id} snapshot={result} save={save} readOnly={readOnly} editing={busy} />
+    </div>
+    {section === 'budget' && <BudgetPanel id={id} snapshot={result} save={save} busy={busy} readOnly={readOnly} />}
+    {section === 'transport' && <TransportPanel id={id} snapshot={result} save={save} busy={busy} readOnly={readOnly} />}
     {section === 'itinerary' && <>
     {result.status === 'budget_incomplete' && <Notice>Some costs are unknown. The itinerary’s total cost is incomplete.</Notice>}
+    {!readOnly && <div className="itinerary-pace"><PaceChange key={result.version} id={id} snapshot={result} save={save} busy={busy} /></div>}
     {data.days.length > 0 && <nav className="day-picker" aria-label="Choose itinerary day">{data.days.map((item, index) =>
-      <button type="button" className="day-choice" aria-pressed={index === dayIndex} key={item.number} onClick={() => { setDayIndex(index); setSelected(null) }}>
+      <button type="button" className="day-choice" aria-pressed={item.number === day?.number} key={item.number} onClick={() => { setDayIndex(index); setSelected(null) }}>
         <strong>Day {item.number}</strong><span>{dayKind(item)}</span>
       </button>)}</nav>}
     {day ? <div className="itinerary-layout">
-      <Timeline day={day} names={names} evidence={data.evidence} selected={selected} select={setSelected} transit={data.local_modes.includes('public_transport')} />
+      <Timeline day={day} names={names} evidence={data.evidence} selected={selected} select={setSelected} transit={data.local_modes.includes('public_transport')}
+        replace={!readOnly && data.attraction_alternatives?.length ? attraction =>
+          <ReplaceAttraction key={result.version + ':' + attraction.id} id={id} version={result.version} attraction={attraction}
+            alternatives={data.attraction_alternatives} day={day.number} save={save} busy={busy} /> : undefined} />
       <ItineraryMap key={day.number} day={day} hotel={data.accommodation} selected={selected} select={setSelected} />
     </div> : <div className="panel map-empty">This itinerary has no saved days to display.</div>}
     <section className="panel itinerary-notes">
@@ -176,17 +201,27 @@ function ItineraryView({ result, id, save, busy, reload, stale }: {
 
 export function Workspace() {
   const { id = '' } = useParams()
+  const [query, setQuery] = useSearchParams()
+  const versionValue = Number(query.get('version'))
+  const viewed = Number.isSafeInteger(versionValue) && versionValue > 0 ? versionValue : undefined
   const [result, setResult] = useState<ItineraryResult>()
+  const [historical, setHistorical] = useState<ItineraryResult>()
+  const [historyError, setHistoryError] = useState('')
   const [error, setError] = useState('')
   const [empty, setEmpty] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
   const [stale, setStale] = useState(false)
+  const [feedback, setFeedback] = useState('')
   const lock = useRef(false)
+  const current = result?.version
+
   useEffect(() => {
     const controller = new AbortController()
     api.itinerary(id, undefined, controller.signal).then(value => {
-      if (!controller.signal.aborted) { setResult(value); setStale(false) }
+      if (controller.signal.aborted) return
+      setResult(old => isSaved(old) && isSaved(value) && old.version > value.version ? old : value)
+      setStale(false)
     }).catch(err => {
       if (controller.signal.aborted) return
       if (err instanceof ApiError && err.status === 404) setEmpty(true)
@@ -194,24 +229,84 @@ export function Workspace() {
     })
     return () => controller.abort()
   }, [id, attempt])
-  const save: Save = async (task) => {
+
+  useEffect(() => {
+    if (!viewed || viewed === current) return
+    const controller = new AbortController()
+    api.itinerary(id, viewed, controller.signal).then(value => {
+      if (!controller.signal.aborted) setHistorical(value)
+    }).catch(failure => {
+      if (!controller.signal.aborted) setHistoryError(workspaceError(failure))
+    })
+    return () => controller.abort()
+  }, [id, viewed, current])
+
+  function view(version?: number) {
+    setHistoryError('')
+    setQuery(old => {
+      const next = new URLSearchParams(old)
+      if (version) next.set('version', String(version))
+      else next.delete('version')
+      return next
+    })
+  }
+
+  async function exclusive<T>(task: () => Promise<T>): Promise<T> {
     if (lock.current || stale) throw new ApiError(409, '', 'stale_version')
     lock.current = true
-    setBusy(true)
-    try {
-      const updated = await task()
-      if (!isSaved(updated.result)) throw new Error('No saved update returned.')
-      setResult(updated.result)
-    } catch (failure) {
+    setBusy(true); setFeedback('')
+    try { return await task() }
+    catch (failure) {
       if (failure instanceof ApiError && failure.code === 'stale_version') setStale(true)
       throw failure
     } finally { lock.current = false; setBusy(false) }
   }
-  if (isSaved(result)) return <>
+  const save: Save = async task => exclusive(async () => {
+    const updated = await task()
+    if (updated.status === 'clarification_required') throw new ApiError(409, '', 'schedule_conflict')
+    if (!isSaved(updated.result)) throw new Error('No saved update returned.')
+    setResult(updated.result)
+    setFeedback(updated.status === 'unchanged' ? 'The itinerary is unchanged.' : 'Itinerary changes saved.')
+  })
+
+  const send = async (message: string) => exclusive(async () => {
+    const latest = await api.itinerary(id)
+    if (!isSaved(latest) || latest.version !== current) throw new ApiError(409, '', 'stale_version')
+    const reply = await api.send(id, message)
+    if (reply.itinerary_version && ['modified', 'budget_incomplete'].includes(reply.status)) {
+      try {
+        const updated = await api.itinerary(id, reply.itinerary_version)
+        if (!isSaved(updated)) throw new Error('No saved update returned.')
+        setResult(updated)
+        setFeedback('Itinerary updated.')
+      } catch {
+        // The message was already sent. Let the user reload the saved version without sending again.
+        setStale(true)
+      }
+    }
+    return reply
+  })
+
+  const restore = async (version: number) => exclusive(async () => {
+    if (current == null || version >= current) throw new ApiError(409, '', 'stale_version')
+    const restored = await api.restore(id, current, version)
+    if (!isSaved(restored)) throw new Error('No restored itinerary returned.')
+    setResult(restored); view()
+    setFeedback('Itinerary restored as version ' + restored.version + '. Earlier versions remain in your history.')
+  })
+
+  const isHistorical = viewed !== undefined && viewed !== current
+  const shown = isHistorical ? historical?.version === viewed ? historical : undefined : result
+  if (isSaved(result) && isSaved(shown)) return <>
     {error && <main className="shell"><Notice>{error}</Notice></main>}
-    <ItineraryView id={id} result={result} save={save} busy={busy} stale={stale}
+    <ItineraryView id={id} result={shown} save={save} busy={busy} stale={stale}
+      current={result.version} viewed={viewed} view={view} restore={restore} send={send} feedback={feedback}
       reload={() => { setError(''); setAttempt(n => n + 1) }} />
   </>
+  if (isSaved(result) && isHistorical) return <main className="shell simple">
+    <button className="text-button" onClick={() => view()}>Return to current itinerary</button>
+    {historyError ? <Notice>{historyError}</Notice> : <Loading>Loading the previous itinerary…</Loading>}
+  </main>
   return <main className="shell simple"><Link className="back" to={'/trips/' + id}><ArrowLeft size={16} /> Back to trip</Link>
     {error ? <Notice>{error} <button className="text-button" onClick={() => { setError(''); setAttempt(n => n + 1) }}>Retry</button></Notice>
       : empty || result ? <div className="panel map-empty"><h1>No saved itinerary</h1><p>Return to your trip to review and generate an itinerary.</p></div>

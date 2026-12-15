@@ -72,7 +72,7 @@ Runs started on this browser can be recovered while their saved run IDs remain
 available. Itinerary maps and the full itinerary workspace are outside this phase.
 
 Run `npm.cmd run typecheck`, `npm.cmd run lint`, `npm.cmd test` and
-`npm.cmd run build` from `frontend/`. The frontend tests mock API calls.
+`npm.cmd run build` from `frontend/`. The frontend tests mock API calls. Once an itinerary is saved, open Trip assistant to ask about the plan or request a supported change. Use the workspace controls to replace a visit or stay, change sightseeing pace, or update local transport. Trip history opens older versions read-only. Restoring one creates a new current version and preserves previous versions.
 The hero image is a resized rendition of [Hawa Mahal 2011](https://commons.wikimedia.org/wiki/File:Hawa_Mahal_2011.jpg)
 by Marcin Bia?ek, licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 

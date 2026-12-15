@@ -24,6 +24,10 @@ export function expenseLabel(expense: Expense) {
 export function workspaceError(error: unknown) {
   if (error instanceof ApiError) {
     if (error.code === 'stale_version') return 'This itinerary has a newer version. Load it before making changes.'
+    if (error.code === 'schedule_conflict') return 'This change does not fit the itinerary. Choose another option or keep the current plan.'
+    if (error.status === 409 && error.message.includes('Select a verified accommodation')) return 'This stay is no longer available as an option. Find more stays and try again.'
+    if (error.status === 409 && error.message.includes('do not fit')) return 'This change does not fit the day’s schedule. Choose another option.'
+    if (error.status === 409 && error.message.includes('confirmed lodging booking')) return 'Review your confirmed accommodation booking before changing your stay.'
     if (error.status === 409 && error.message.includes('Allocations')) return 'Make the four amounts add up to the planned spending ceiling shown above.'
     if (error.status === 409) return 'The trip changed and these edits could not be saved. Load the latest itinerary and review the details.'
     if (error.status === 422) return 'Check the amounts and required fields, then try again.'

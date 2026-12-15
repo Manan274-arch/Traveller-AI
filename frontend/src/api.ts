@@ -1,4 +1,4 @@
-import type { Category, ConfirmedExpense, ItineraryResult, Message, Property, RefinementResult, VehicleCosts, RequirementsPatch, Run, Trip, TripPage, Turn } from './contracts'
+import type { Category, ConfirmedExpense, ItineraryResult, Message, Property, RefinementResult, VehicleCosts, VersionSummary, WorkspaceRefinement, RequirementsPatch, Run, Trip, TripPage, Turn } from './contracts'
 
 const base = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '') + '/api/v1'
 
@@ -53,6 +53,12 @@ export const api = {
     request<RefinementResult>(tripPath(id) + '/expenses', 'PATCH', { kind: 'expenses', expected_version, expenses }),
   allocations: (id: string, expected_version: number, allocations: Record<Category, string> | null, reserve_rate?: string | null) =>
     request<RefinementResult>(tripPath(id) + '/allocations', 'PATCH', { kind: 'allocation', expected_version, allocations, reserve_rate }),
+  refine: (id: string, expected_version: number, action: WorkspaceRefinement) =>
+    request<RefinementResult>(tripPath(id) + '/refinement', 'POST', { ...action, expected_version }),
+  history: (id: string, offset = 0, signal?: AbortSignal) =>
+    request<VersionSummary[]>(tripPath(id) + '/itineraries/history?limit=20&offset=' + offset, 'GET', undefined, signal),
+  restore: (id: string, expected_version: number, version: number) =>
+    request<ItineraryResult>(tripPath(id) + '/itineraries/restore', 'POST', { expected_version, version }),
   totalBudget: (id: string, expected_version: number, amount: string) =>
     request<RefinementResult>(tripPath(id) + '/refinement', 'POST', {
       kind: 'requirements', expected_version, changes: { requirements: { budget: { amount } } },

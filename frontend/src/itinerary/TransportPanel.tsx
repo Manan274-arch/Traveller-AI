@@ -3,6 +3,7 @@ import { ExternalLink } from 'lucide-react'
 import { api } from '../api'
 import type { Journey, VehicleCosts } from '../contracts'
 import { ExpenseSummary } from './BudgetPanel'
+import { LocalModeChange } from './PlanChanges'
 import { WorkspaceForm } from './WorkspaceForm'
 import { publicLink, type SavedItinerary, type Save } from './workspaceData'
 
@@ -16,7 +17,7 @@ const indiaTime = (value: string) => new Intl.DateTimeFormat('en-IN', {
 }).format(new Date(value))
 const distance = (metres: number) => (metres / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 }) + ' km'
 
-export function TransportPanel({ id, snapshot, save, busy }: { id: string; snapshot: SavedItinerary; save: Save; busy: boolean }) {
+export function TransportPanel({ id, snapshot, save, busy, readOnly = false }: { id: string; snapshot: SavedItinerary; save: Save; busy: boolean; readOnly?: boolean }) {
   const plan = snapshot.itinerary
   const req = plan.requirements
   const vehicle = req.transport?.vehicle
@@ -65,7 +66,8 @@ export function TransportPanel({ id, snapshot, save, busy }: { id: string; snaps
         <p>Saved bookings: {req.existing_bookings.filter(item => item.kind === 'local_transport').map(item => item.label).join(', ')}</p>}
       {plan.local_modes.includes('public_transport') && <p className="small-note">Driving routes on the map are road proxies. They do not confirm public transport services.</p>}
     </section>
-    {useCar && vehicle && <section className="panel topic-panel">
+    {!readOnly && <section className="panel topic-panel"><LocalModeChange key={snapshot.version} id={id} snapshot={snapshot} save={save} busy={busy} /></section>}
+    {!readOnly && useCar && vehicle && <section className="panel topic-panel">
       <h2>Your driving costs</h2>
       <p>{vehicle.fuel_type ? 'Fuel type: ' + vehicle.fuel_type.replace(/^./, char => char.toUpperCase()).replace('Cng', 'CNG') : 'Fuel type not specified'}</p>
       <p>Update what you know. Unavailable fuel costs stay unknown.</p>

@@ -19,7 +19,7 @@ export function ExpenseSummary({ expense }: { expense?: Expense }) {
   </div>
 }
 
-export function BudgetPanel({ id, snapshot, save, busy }: { id: string; snapshot: SavedItinerary; save: Save; busy: boolean }) {
+export function BudgetPanel({ id, snapshot, save, busy, readOnly = false }: { id: string; snapshot: SavedItinerary; save: Save; busy: boolean; readOnly?: boolean }) {
   const { budget, requirements } = snapshot.itinerary
   const version = snapshot.version
   const allocationForm = useRef<HTMLFieldSetElement>(null)
@@ -53,6 +53,7 @@ export function BudgetPanel({ id, snapshot, save, busy }: { id: string; snapshot
       {budget.expenses.filter(item => components[item.component].category === category).map(item =>
         <div key={item.component} className="expense-line">{category === 'intercity_transport' && <p>{components[item.component].label}</p>}<ExpenseSummary expense={item} /></div>)}
     </section>)}</div>
+    {!readOnly && <>
     <div className="panel topic-panel">
       <h2>Record an expense</h2>
       <p>Enter the amount paid for the entire group and expense shown. A full amount replaces that estimate.</p>
@@ -118,5 +119,6 @@ export function BudgetPanel({ id, snapshot, save, busy }: { id: string; snapshot
         </WorkspaceForm>
       </details>
     </div>
+    </>}
   </section>
 }

@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { BedDouble, ExternalLink } from 'lucide-react'
 import { api } from '../api'
 import type { Property } from '../contracts'
 import { Loading, Notice } from '../ui'
+import { WorkspaceForm } from './WorkspaceForm'
 import { ExpenseSummary } from './BudgetPanel'
-import { publicLink, workspaceError, type SavedItinerary } from './workspaceData'
+import { publicLink, workspaceError, type SavedItinerary, type Save } from './workspaceData'
 
-function PropertyCard({ property }: { property: Property }) {
+function PropertyCard({ property, children }: { property: Property; children?: ReactNode }) {
   const links = [
     ['Property website', property.website], ['Booking page', property.booking_url], ['Search for this stay', property.search_url],
   ] as const
@@ -20,15 +21,18 @@ function PropertyCard({ property }: { property: Property }) {
         const url = publicLink(raw)
         return url && <a key={title} href={url.href} target="_blank" rel="noopener noreferrer">{title} <ExternalLink size={12} /></a>
       })}</div>
+      {children}
       {source && <small>Source <a href={source.href} target="_blank" rel="noopener noreferrer">{property.source?.attribution || source.hostname}</a></small>}
     </div>
   </article>
 }
 
-export function AccommodationPanel({ id, snapshot }: { id: string; snapshot: SavedItinerary }) {
+export function AccommodationPanel({ id, snapshot, save, readOnly, editing }: { id: string; snapshot: SavedItinerary; save: Save; readOnly: boolean; editing: boolean }) {
   const plan = snapshot.itinerary
   const prefs = plan.requirements.accommodation
   const [discoveries, setDiscoveries] = useState<Property[]>([])
+  const [choice, setChoice] = useState<Property>()
+  const [discoveryVersion, setDiscoveryVersion] = useState<number>()
   const [expires, setExpires] = useState<number>()
   const [feedback, setFeedback] = useState('')
   const [error, setError] = useState('')
@@ -42,7 +46,7 @@ export function AccommodationPanel({ id, snapshot }: { id: string; snapshot: Sav
     return () => window.clearTimeout(timer)
   }, [expires])
   async function discover() {
-    if (lock.current) return
+    if (lock.current || readOnly || editing) return
     lock.current = true; setBusy(true); setFeedback(''); setError('')
     try {
       const result = await api.accommodation(id)
@@ -54,13 +58,16 @@ export function AccommodationPanel({ id, snapshot }: { id: string; snapshot: Sav
         setError('Additional stays are unavailable for this trip right now.')
       } else if (!result.candidates.length) setFeedback('No additional stays were found.')
       else {
-        setDiscoveries(old => [...new Map([...old, ...result.candidates].map(property => [property.provider_id, property])).values()])
+        setDiscoveries(old => [...new Map([...(discoveryVersion === snapshot.version ? old : []), ...result.candidates].map(property => [property.provider_id, property])).values()])
+        setDiscoveryVersion(snapshot.version)
         setExpires(Date.now() + 30 * 60 * 1000)
         setFeedback('More stays found. Your selected stay is unchanged.')
       }
     } catch (failure) { setError(workspaceError(failure)) }
     finally { lock.current = false; setBusy(false) }
   }
+  const additional = !readOnly && discoveryVersion === snapshot.version ? discoveries : []
+  const options = [...new Map([...(plan.accommodation_alternatives ?? []), ...additional].map(property => [property.provider_id, property])).values()]
   const estimate = plan.budget.expenses.find(expense => expense.component === 'accommodation')
   return <section className="workspace-topic" aria-label="Accommodation">
     <section className="panel topic-panel"><h2>Your stay</h2>
@@ -79,14 +86,31 @@ export function AccommodationPanel({ id, snapshot }: { id: string; snapshot: Sav
       <p className="small-note">Availability and property prices should be checked with the property or booking provider.</p>
     </section>
     <section className="panel topic-panel"><h2>Other stays</h2>
-      {(plan.accommodation_alternatives?.length ?? 0) === 0 && discoveries.length === 0 && <p>No alternatives are currently listed.</p>}
-      <div className="property-list">{[...(plan.accommodation_alternatives ?? []), ...discoveries].map(property =>
-        <PropertyCard key={property.provider_id} property={property} />)}</div>
-      <button className="button secondary" disabled={busy} onClick={() => void discover()}>{busy ? 'Looking for stays…' : 'Find more stays'}</button>
-      {busy && <Loading>Looking for additional accommodation…</Loading>}
-      {error && <Notice>{error}</Notice>}
-      {feedback && <p className="success-feedback" role="status">{feedback}</p>}
-      {discoveries.length > 0 && <p className="small-note">Additional results are temporary and expire after 30 minutes.</p>}
+      {!options.length && <p>No alternatives are currently listed.</p>}
+      <div className="property-list">{options.map(property =>
+        <PropertyCard key={property.provider_id} property={property}>
+          {!readOnly && plan.accommodation?.provider_id !== property.provider_id && <button type="button"
+            className="button secondary compact" disabled={editing || busy} onClick={() => setChoice(property)}>
+            Review this stay
+          </button>}
+        </PropertyCard>)}</div>
+      {!readOnly && choice && <div className="restore-choice">
+        <h3>Switch to {choice.name}?</h3>
+        <p>Price and budget fit are unverified. Traveller AI will check the updated schedule before saving.</p>
+        {options.some(property => property.provider_id === choice.provider_id) ?
+          <WorkspaceForm busy={editing || busy} label="Confirm stay change" success="Stay updated." submit={async () => {
+            await save(() => api.refine(id, snapshot.version, { kind: 'replace_accommodation', alternative_id: choice.provider_id }))
+            setChoice(undefined); setFeedback('Stay updated.')
+          }}><button type="button" className="text-button" onClick={() => setChoice(undefined)}>Cancel</button></WorkspaceForm>
+          : <Notice>This option expired. Find more stays to choose again.</Notice>}
+      </div>}
+      {!readOnly && <>
+        <button className="button secondary" disabled={busy || editing} onClick={() => void discover()}>{busy ? 'Looking for stays…' : 'Find more stays'}</button>
+        {busy && <Loading>Looking for additional accommodation…</Loading>}
+        {error && <Notice>{error}</Notice>}
+        {feedback && <p className="success-feedback" role="status">{feedback}</p>}
+        {additional.length > 0 && <p className="small-note">Additional results are temporary and expire after 30 minutes.</p>}
+      </>}
     </section>
   </section>
 }

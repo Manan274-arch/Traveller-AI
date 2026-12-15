@@ -35,7 +35,7 @@ export type Trip = { id: string; created_at: string; updated_at: string } & (
 export type TripPage = { items: Trip[]; limit: number; offset: number; total: number }
 export type Message = { id: string; role: 'user' | 'assistant'; text: string; created_at: string; interaction: Record<string, unknown> }
 export type Turn = { status: string; reply: string; missing: string[]; saved: string[];
-  rejected: { field: string; reason: string }[]; trip: Trip }
+  rejected: { field: string; reason: string; stage?: string }[]; trip: Trip; itinerary_version?: number | null }
 export type RunOutcome = { status: string; version?: number | null; detail?: string; issues?: { code: string; detail: string }[];
   destination_resolution?: { status: string; candidates: { city: string; region: string; county?: string | null }[] } }
 export type Run = { id: string; status: 'queued' | 'running' | 'completed' | 'failed'; stages: string[]; outcome: RunOutcome | null }
@@ -66,7 +66,7 @@ export type Journey = { direction: 'outbound' | 'return'; mode: string | null; e
   departs_at: string | null; arrives_at: string | null; booking_url: string | null; link_type: 'booking' | 'search' | null
   road_route: Travel | null; evidence_ids: string[] }
 export type Itinerary = { requirements: Requirements; days: ItineraryDay[]
-  accommodation: Property | null; accommodation_alternatives: Property[]; intercity: Journey[]
+  accommodation: Property | null; accommodation_alternatives: Property[]; attraction_alternatives: Attraction[]; intercity: Journey[]
   local_modes: string[]; budget: Budget
   evidence: Evidence[]; issues: { code: string; detail: string; blocking: boolean }[] }
 export type ItineraryResult = { status: 'generated' | 'budget_incomplete' | 'clarification_required' | 'generation_failed'
@@ -75,3 +75,10 @@ export type ItineraryResult = { status: 'generated' | 'budget_incomplete' | 'cla
 export type RefinementResult = { status: 'confirmation_required' | 'clarification_required' | 'modified' | 'budget_incomplete' | 'unchanged'
   result: ItineraryResult | null; detail: string | null }
 export type VehicleCosts = Partial<Pick<NonNullable<Transport['vehicle']>, 'mileage_km_per_litre' | 'fuel_price_inr_per_litre' | 'tolls_inr' | 'parking_inr'>>
+
+export type WorkspaceRefinement =
+  | { kind: 'replace_attraction'; attraction_id: string; alternative_id: string }
+  | { kind: 'replace_accommodation'; alternative_id: string }
+  | { kind: 'pace'; pace: Pace }
+  | { kind: 'local_transport'; modes: LocalMode[] }
+export type VersionSummary = { version: number; created_at: string }
