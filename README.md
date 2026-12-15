@@ -38,6 +38,44 @@ retention defaults to off. The research store's explicit opt-in currently
 allows only attributed attraction names from pinned Wikivoyage revisions.
 Tavily excerpts, model outputs, and raw provider payloads are excluded.
 
+## Frontend local development
+
+Use Node.js 22.12+ or 24 LTS with npm. In the root backend `.env`, set
+`TRAVELLER_SESSION_COOKIE_SECURE=false` for local HTTP and keep
+`http://localhost:5173` in `TRAVELLER_CORS_ORIGINS`. Start the backend from the repository root.
+
+```powershell
+.venv/Scripts/python.exe -m uvicorn api.main:app --reload
+```
+
+In a second terminal, install the locked frontend dependencies and start Vite.
+
+```powershell
+cd frontend
+npm.cmd ci
+npm.cmd run dev
+```
+
+Open `http://localhost:5173`. Use this hostname consistently so the browser
+sends the same anonymous session cookie. Vite proxies `/api` to
+`http://127.0.0.1:8000`. Copy `frontend/.env.example` to `frontend/.env` only
+to override the proxy target or configure an API origin. A direct API origin
+must allow the frontend's exact origin and be compatible with same-site cookies.
+Keep provider credentials and database URLs in the backend environment only.
+
+Phase 6A includes a four-stage guided questionnaire and a discovery conversation.
+Both work on the same saved trip and lead to explicit confirmation, SSE progress
+and a minimal itinerary completion view. The landing page offers both paths.
+Save the questionnaire draft before switching to chat. Structured edits use
+the requirements endpoint without invoking the LLM.
+Runs started on this browser can be recovered while their saved run IDs remain
+available. Itinerary maps and the full itinerary workspace are outside this phase.
+
+Run `npm.cmd run typecheck`, `npm.cmd run lint`, `npm.cmd test` and
+`npm.cmd run build` from `frontend/`. The frontend tests mock API calls.
+The hero image is a resized rendition of [Hawa Mahal 2011](https://commons.wikimedia.org/wiki/File:Hawa_Mahal_2011.jpg)
+by Marcin Bia?ek, licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
 ## Conversational API
 
 Paths below are relative to `/api/v1/trips/{trip_id}`. Create a draft with
