@@ -24,13 +24,13 @@ def _bounds(records: list[Evidence], factors: dict[str, int | Decimal]) -> tuple
 
 
 def calculate_budget(trip: ConfirmedTripRequirements, research: ResearchResult,
-                     request: GenerationRequest) -> Budget:
+                     request: GenerationRequest, *, carried: dict[Component, Expense] | None = None) -> Budget:
     with localcontext() as context:
         context.prec = 100
-        return _calculate(trip, research, request)
+        return _calculate(trip, research, request, carried=carried)
 
 
-def _calculate(trip: ConfirmedTripRequirements, research: ResearchResult, request: GenerationRequest) -> Budget:
+def _calculate(trip: ConfirmedTripRequirements, research: ResearchResult, request: GenerationRequest, *, carried: dict[Component, Expense] | None = None) -> Budget:
     total = trip.budget.amount
     rate = trip.budget.reserve_rate if trip.budget.reserve_rate is not None else Decimal("0.10")
     ceiling = (total / (1 + rate)).quantize(PAISE, rounding=ROUND_FLOOR)
@@ -70,6 +70,8 @@ def _calculate(trip: ConfirmedTripRequirements, research: ResearchResult, reques
                                     low=low.quantize(PAISE, rounding=ROUND_FLOOR),
                                     high=high.quantize(PAISE, rounding=ROUND_CEILING),
                                     evidence_ids=ids, assumptions=list(notes)))
+        elif carried and component in carried:
+            expenses.append(carried[component])
         else:
             expenses.append(Expense(component=component, status="unknown", assumptions=list(notes)))
 
@@ -97,6 +99,16 @@ def _calculate(trip: ConfirmedTripRequirements, research: ResearchResult, reques
         labels = {entity.id: entity.name.casefold() for entity in research.evidence.entities}
         rates = [record for record in rates if labels.get(record.entity_id, "").startswith(category + " ")]
     lodging_bounds = _bounds(rates, room_factors)
+    if not lodging_bounds and covered_nights is not None and cost_nights and carried:
+        original = carried.get(Component.ACCOMMODATION)
+        if original and original.low is not None and original.high is not None:
+            share = Decimal(cost_nights) / nights
+            lodging_bounds = (
+                (original.low * share).quantize(PAISE, rounding=ROUND_FLOOR),
+                (original.high * share).quantize(PAISE, rounding=ROUND_CEILING), original.evidence_ids,
+            )
+            lodging_notes.extend(original.assumptions)
+            lodging_notes.append("Prorated the lodging estimate across uncovered nights.")
     if lodging_bounds is None and rooms == 1 and lodging and lodging.room_type == "private":
         nightly = [
             record for record in rates

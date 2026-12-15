@@ -29,9 +29,9 @@ from src.schemas.trip import (
 )
 
 
-def _require_trip(db: Session, trip_id: UUID, *, for_update: bool = False) -> Trip:
+def _require_trip(db: Session, trip_id: UUID, *, for_update: bool = False, owner: str | None = None) -> Trip:
     trip = trip_repository.get_trip(db, trip_id, for_update=for_update)
-    if trip is None:
+    if trip is None or (owner is not None and trip.owner_digest != owner):
         raise TripNotFoundError(trip_id)
     return trip
 
@@ -115,12 +115,13 @@ def _update(db: Session, trip: Trip, changes: dict) -> TripRequirementsResponse:
     return _response(trip)
 
 
-def create_trip(db: Session, request: TripDraftCreate) -> TripDraftResponse:
+def create_trip(db: Session, request: TripDraftCreate, *, owner: str | None = None) -> TripDraftResponse:
     with db.begin():
         now = datetime.now(UTC)
         trip = Trip(
             **_requirements_columns(request.requirements),
             id=uuid4(),
+            owner_digest=owner,
             status=TripStatus.DRAFT,
             created_at=now,
             updated_at=now,
@@ -131,36 +132,40 @@ def create_trip(db: Session, request: TripDraftCreate) -> TripDraftResponse:
         )
 
 
-def get_trip(db: Session, trip_id: UUID) -> TripRequirementsResponse:
-    return _response(_require_trip(db, trip_id))
+def get_trip(db: Session, trip_id: UUID, *, owner: str | None = None) -> TripRequirementsResponse:
+    return _response(_require_trip(db, trip_id, owner=owner))
 
 
-def list_trips(db: Session, limit: int, offset: int) -> TripRequirementsListResponse:
-    trips, total = trip_repository.list_trips(db, limit, offset)
+def list_trips(db: Session, limit: int, offset: int, *, owner: str | None = None) -> TripRequirementsListResponse:
+    trips, total = trip_repository.list_trips(db, limit, offset, owner=owner)
     return TripRequirementsListResponse(
         items=[_response(trip) for trip in trips], total=total, limit=limit, offset=offset,
     )
 
 
-def update_trip(db: Session, trip_id: UUID, changes: TripDraftUpdate) -> TripRequirementsResponse:
+def update_trip(db: Session, trip_id: UUID, changes: TripDraftUpdate, *, owner: str | None = None) -> TripRequirementsResponse:
     with db.begin():
-        trip = _require_trip(db, trip_id, for_update=True)
-        if trip.status == TripStatus.LEGACY_NEEDS_REVIEW:
-            raise TripStateConflictError("Review the legacy requirements before editing this trip.")
-        current = _stored_draft(trip)
-        try:
-            updated = apply_trip_requirements_patch(current, changes)
-        except ValidationError as exc:
-            raise TripRequirementsValidationError(exc) from None
-        if current == updated:
-            return _response(trip)
-        # Any changed requirements invalidate confirmation of that snapshot.
-        return _update(db, trip, {**_requirements_columns(updated), "status": TripStatus.DRAFT})
+        trip = _require_trip(db, trip_id, for_update=True, owner=owner)
+        return _apply_update(db, trip, changes)
 
 
-def review_legacy_trip(db: Session, trip_id: UUID, request: TripDraftCreate) -> TripRequirementsResponse:
+def _apply_update(db: Session, trip: Trip, changes: TripDraftUpdate) -> TripRequirementsResponse:
+    if trip.status == TripStatus.LEGACY_NEEDS_REVIEW:
+        raise TripStateConflictError("Review the legacy requirements before editing this trip.")
+    current = _stored_draft(trip)
+    try:
+        updated = apply_trip_requirements_patch(current, changes)
+    except ValidationError as exc:
+        raise TripRequirementsValidationError(exc) from None
+    if current == updated:
+        return _response(trip)
+    # Any changed requirements invalidate confirmation of that snapshot.
+    return _update(db, trip, {**_requirements_columns(updated), "status": TripStatus.DRAFT})
+
+
+def review_legacy_trip(db: Session, trip_id: UUID, request: TripDraftCreate, *, owner: str | None = None) -> TripRequirementsResponse:
     with db.begin():
-        trip = _require_trip(db, trip_id, for_update=True)
+        trip = _require_trip(db, trip_id, for_update=True, owner=owner)
         if trip.status != TripStatus.LEGACY_NEEDS_REVIEW:
             raise TripStateConflictError("Only trips awaiting legacy review can be reviewed.")
         legacy = _stored_legacy(trip)
@@ -171,9 +176,9 @@ def review_legacy_trip(db: Session, trip_id: UUID, request: TripDraftCreate) -> 
         })
 
 
-def confirm_trip(db: Session, trip_id: UUID) -> TripRequirementsResponse:
+def confirm_trip(db: Session, trip_id: UUID, *, owner: str | None = None) -> TripRequirementsResponse:
     with db.begin():
-        trip = _require_trip(db, trip_id, for_update=True)
+        trip = _require_trip(db, trip_id, for_update=True, owner=owner)
         if trip.status == TripStatus.LEGACY_NEEDS_REVIEW:
             raise TripStateConflictError("Review the legacy requirements before confirming this trip.")
         if trip.status == TripStatus.CONFIRMED:
@@ -186,7 +191,7 @@ def confirm_trip(db: Session, trip_id: UUID) -> TripRequirementsResponse:
         return _update(db, trip, {"status": TripStatus.CONFIRMED})
 
 
-def delete_trip(db: Session, trip_id: UUID) -> None:
+def delete_trip(db: Session, trip_id: UUID, *, owner: str | None = None) -> None:
     with db.begin():
-        trip = _require_trip(db, trip_id, for_update=True)
+        trip = _require_trip(db, trip_id, for_update=True, owner=owner)
         trip_repository.delete_trip(db, trip)

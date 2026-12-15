@@ -24,18 +24,26 @@ class State(TypedDict, total=False):
 
 
 def generate(trip: ConfirmedTripRequirements, request: GenerationRequest, providers: Providers,
-             cache: ResearchStore, persist: Callable[[GenerationResult], GenerationResult]) -> GenerationResult:
+             cache: ResearchStore, persist: Callable[[GenerationResult], GenerationResult], *, progress=None) -> GenerationResult:
     started = perf_counter()
 
     def research_node(state: State) -> State:
-        research = ResearchExecutor(providers, cache).execute(trip)
+        executor = ResearchExecutor(providers, cache)
+        if progress:
+            progress("location_verification")
+            research = executor.execute(trip, on_verified=lambda: progress("research"))
+        else:
+            research = executor.execute(trip)
         if research.destination_resolution and research.destination_resolution.status == "ambiguous":
             return {"research": research, "result": GenerationResult(status="clarification_required",
+                                               destination_query=trip.destination,
                                                destination_resolution=research.destination_resolution)}
         if not research.itinerary_ready:
             return {"research": research, "result": GenerationResult(status="generation_failed", issues=[
                 Issue(code=gap.reason, detail=gap.kind.value, blocking=True) for gap in research.gaps
             ] or [Issue(code="insufficient_research", detail="Verified locations are insufficient.", blocking=True)])}
+        if progress:
+            progress("candidate_selection")
         candidates = select_candidates(trip, research)
         if not candidates.attractions:
             return {"research": research, "candidates": candidates, "result": GenerationResult(status="generation_failed", issues=[
@@ -44,6 +52,8 @@ def generate(trip: ConfirmedTripRequirements, request: GenerationRequest, provid
         return {"research": research, "candidates": candidates}
 
     def compose_node(state: State) -> State:
+        if progress:
+            progress("itinerary_composition")
         attempts = state.get("attempts", 0) + 1
         try:
             proposal = propose(providers, trip, state["candidates"], repair=attempts > 1)
@@ -64,8 +74,14 @@ def generate(trip: ConfirmedTripRequirements, request: GenerationRequest, provid
                           blocking=True)
                 ]
             )}
+        if progress:
+            progress("budget_calculation")
         budget = calculate_budget(trip, state["research"], request)
+        if progress:
+            progress("routing_and_scheduling")
         itinerary = schedule(trip, state["research"], state["candidates"], proposal, providers, budget)
+        if progress:
+            progress("validation")
         scheduled = sum(item.kind == "visit" for day in itinerary.days for item in day.activities)
         counts = CandidateCounts(selected=selected, scheduled=scheduled,
                                  alternatives=len(itinerary.attraction_alternatives))
@@ -75,6 +91,7 @@ def generate(trip: ConfirmedTripRequirements, request: GenerationRequest, provid
             )}
         return {"attempts": attempts, "result": GenerationResult(
             status="generated" if budget.complete else "budget_incomplete", itinerary=itinerary,
+            calculation_inputs=request,
             candidate_counts=counts,
         )}
 
@@ -112,6 +129,8 @@ def generate(trip: ConfirmedTripRequirements, request: GenerationRequest, provid
             row["unreported_requests"] += units is None
             row["seconds"] += seconds
             row["http_errors"] += status is None or status >= 400
+        if result.itinerary and progress:
+            progress("persistence")
         return {"result": persist(result) if result.itinerary else result}
 
     graph = StateGraph(State)

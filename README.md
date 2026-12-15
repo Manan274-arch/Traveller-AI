@@ -6,10 +6,11 @@ The INR trip budget covers accommodation, transportation, and food.
 
 ## Project Status
 
-The FastAPI and PostgreSQL foundation supports trip drafts, confirmation, and
-review of legacy trips. Keep the API local or private until trip ownership is
-implemented. Phase 4 generates, routes, and budgets itineraries for confirmed
-trips and stores their versions in PostgreSQL under Alembic revision `0004`.
+Phase 5 is complete. Traveller AI supports anonymous trip ownership, conversational
+discovery, explicit trip confirmation, itinerary generation, scoped refinement,
+and immutable itinerary versions. Revision `0005` adds ownership, conversation
+messages, and run tracking. Pre-existing trips remain unowned and inaccessible
+through anonymous endpoints.
 
 [Master implementation plan](docs/Traveller_AI_Master_Implementation_Plan.pdf)
 defines the product scope and roadmap.
@@ -37,7 +38,46 @@ retention defaults to off. The research store's explicit opt-in currently
 allows only attributed attraction names from pinned Wikivoyage revisions.
 Tavily excerpts, model outputs, and raw provider payloads are excluded.
 
+## Conversational API
+
+Paths below are relative to `/api/v1/trips/{trip_id}`. Create a draft with
+`POST /api/v1/trips`. The API uses an HTTP-only anonymous session cookie to scope
+trip and itinerary access. Reuse the cookie on subsequent requests. Send
+`X-Traveller-CSRF: 1` on write requests. Browser clients must include credentials
+and come from an allowed origin. For local HTTP, set
+`TRAVELLER_SESSION_COOKIE_SECURE=false` and use the same hostname for frontend and API.
+
+- Send `POST /messages` with `{"text":"We're travelling from Delhi by train."}`.
+  Use `GET /messages` for conversation history, the existing trip PATCH for structured
+  edits, and `POST /confirm` to accept the current requirements. The assistant
+  can ask for missing information or report which proposed changes need clarification.
+  The trip must be confirmed before generation.
+- Use `POST /runs/generation` to start generation. Poll `GET /runs/{run_id}` or
+  subscribe to `GET /runs/{run_id}/events` for server-sent events (SSE).
+  Reconnect with `Last-Event-ID` to resume progress without starting another run.
+  The synchronous itinerary POST remains available. Regeneration requires the current `expected_version`.
+- If generation returns ambiguous locations, send `POST /runs/{run_id}/destination`
+  with `{"candidate_index":0}` after the user chooses. Review and confirm the resulting draft.
+- Ask for an itinerary change through `POST /messages`, or send a structured
+  `POST /refinement` with
+  `{"kind":"replace_attraction","expected_version":1,"attraction_id":"?","alternative_id":"?"}`.
+  Use `POST /runs/refinement` for progress events, `POST /accommodation-options` for additional
+  accommodation, and `PATCH /expenses` or `PATCH /allocations` for budget changes.
+- Read the current itinerary with `GET /itineraries` or a specific snapshot with
+  `GET /itineraries/{version}`. List versions with `GET /itineraries/history`.
+  Restore through `POST /itineraries/restore` with
+  `{"version":1,"expected_version":2}`. Restoration copies the selected itinerary and
+  requirements into a new current version and preserves prior versions.
+
 ## Known limitations for final evaluation
+
+- Anonymous trip access depends on retaining the browser session cookie.
+- API process restarts interrupt active background runs. The run status reports
+  failure after its last progress update expires.
+- Additional accommodation discoveries are process-local and expire after 30 minutes.
+- Natural-language interpretation may occasionally require clarification or structured editing.
+
+The Phase 4 itinerary quality limitations remain deferred until final evaluation.
 
 - Accommodation candidates have uneven budget relevance. Category estimates
   do not establish the price or suitability of the selected property.

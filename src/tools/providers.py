@@ -9,7 +9,7 @@ from typing import Annotated, Literal, Protocol, TypeVar
 
 import httpx
 from langchain_groq import ChatGroq
-from pydantic import BaseModel, Field, FiniteFloat, HttpUrl, SecretStr, TypeAdapter
+from pydantic import BaseModel, Field, FiniteFloat, HttpUrl, SecretStr, TypeAdapter, ValidationError
 
 from src.core.config import ProviderSettings
 
@@ -35,7 +35,8 @@ class Operation(StrEnum):
 
 
 class ProviderError(Exception):
-    def __init__(self, operation: Operation, code: str, status: int | None = None):
+    def __init__(self, operation: Operation, code: str, status: int | None = None, *, diagnostics: list[dict[str, str]] | None = None):
+        self.diagnostics = diagnostics or []
         self.operation, self.code, self.status = operation, code, status
         super().__init__(f"{operation}: {code}" + (f" (HTTP {status})" if status is not None else ""))
 
@@ -333,7 +334,11 @@ class Providers:
             usage = reply["raw"].usage_metadata or {}
             tokens = usage.get("total_tokens")
             if not isinstance(reply.get("parsed"), schema):
-                raise ProviderError(operation, "invalid_structured_output")
+                error = reply.get("parsing_error")
+                details = [{"field": ".".join(map(str, item["loc"])), "reason": item["type"]}
+                           for item in error.errors(include_input=False, include_context=False, include_url=False)
+                           if item["type"] != "extra_forbidden"] if isinstance(error, ValidationError) else []
+                raise ProviderError(operation, "invalid_structured_output", status, diagnostics=details)
             return reply["parsed"]
         except ProviderError:
             raise

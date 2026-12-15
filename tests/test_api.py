@@ -30,7 +30,10 @@ def db(monkeypatch):
     monkeypatch.setattr(trip_repository, "get_trip", lambda db, trip_id, **kwargs: trips.get(trip_id))
     monkeypatch.setattr(
         trip_repository, "list_trips",
-        lambda db, limit, offset: (list(trips.values())[offset:offset + limit], len(trips)),
+        lambda db, limit, offset, *, owner=None: (
+            [row for row in trips.values() if row.owner_digest == owner][offset:offset + limit],
+            sum(row.owner_digest == owner for row in trips.values()),
+        ),
     )
     monkeypatch.setattr(trip_repository, "update_trip", update_trip)
     monkeypatch.setattr(trip_repository, "delete_trip", lambda db, trip: trips.pop(trip.id))
@@ -40,7 +43,7 @@ def db(monkeypatch):
 @pytest.fixture
 def client(monkeypatch, db):
     monkeypatch.setitem(app.dependency_overrides, get_db, lambda: db)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="https://testserver", headers={"X-Traveller-CSRF": "1"}) as test_client:
         yield test_client
 
 
@@ -182,6 +185,8 @@ def test_legacy_review_preserves_original_snapshot(client, db, trip_payload):
         additional_destinations=["Pune"], total_budget="555.1234", currency="USD",
         travel_preferences=[], hard_constraints=[],
     )
+    client.get(TRIPS)
+    legacy.owner_digest = _client_owner(client)
     trip_repository.create_trip(db, legacy)
     url = f"{TRIPS}/{legacy.id}"
     original = client.get(url).json()
@@ -303,6 +308,8 @@ def test_legacy_review_accepts_original_array_values_from_revision_0001(client, 
         additional_destinations=[{"name": "Pune"}], total_budget="500", currency="USD",
         travel_preferences=["  "], hard_constraints=[],
     )
+    client.get(TRIPS)
+    row.owner_digest = _client_owner(client)
     trip_repository.create_trip(db, row)
     response = client.get(f"{TRIPS}/{row.id}")
     assert response.status_code == 200
@@ -313,3 +320,35 @@ def test_legacy_review_accepts_original_array_values_from_revision_0001(client, 
     reviewed = client.post(f"{TRIPS}/{row.id}/review", json={"requirements": {"destination": "Goa"}})
     assert reviewed.status_code == 200
     assert row.legacy_snapshot == original
+
+
+def _client_owner(client):
+    from hashlib import sha256
+    return sha256(client.cookies["__Host-traveller_session"].encode()).hexdigest()
+
+
+def test_anonymous_ownership_and_csrf(client, trip):
+    url = f"{TRIPS}/{trip['id']}"
+    with TestClient(app, base_url="https://testserver") as stranger:
+        assert stranger.get(url).status_code == 404
+        assert stranger.get(TRIPS).json()["total"] == 0
+        assert stranger.get(f"{url}/itineraries").status_code == 404
+        assert stranger.patch(url, json={}).status_code == 403
+        assert stranger.delete(url, headers={"X-Traveller-CSRF": "1"}).status_code == 404
+    assert client.patch(url, json={}, headers={"Origin": "https://untrusted.example"}).status_code == 403
+    assert client.get(url).json() == trip
+
+
+def test_unowned_trip_is_hidden(client, db):
+    row = Trip(id=uuid4())
+    trip_repository.create_trip(db, row)
+    assert client.get(f"{TRIPS}/{row.id}").status_code == 404
+    assert client.get(TRIPS).json()["total"] == 0
+
+
+def test_session_cookie_attributes(client):
+    response = client.get(TRIPS)
+    cookie = response.headers["set-cookie"]
+    assert cookie.startswith("__Host-traveller_session=")
+    assert "HttpOnly" in cookie and "Secure" in cookie and "SameSite=lax" in cookie
+    assert client.cookies["__Host-traveller_session"] not in response.text

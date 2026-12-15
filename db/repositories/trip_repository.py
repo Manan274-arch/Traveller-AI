@@ -14,12 +14,15 @@ def get_trip(db: Session, trip_id: UUID, *, for_update: bool = False) -> Trip | 
     return db.get(Trip, trip_id, with_for_update=for_update)
 
 
-def list_trips(db: Session, limit: int, offset: int) -> tuple[list[Trip], int]:
-    total = db.scalar(select(func.count()).select_from(Trip)) or 0
+def list_trips(db: Session, limit: int, offset: int, *, owner: str | None = None) -> tuple[list[Trip], int]:
+    statement = select(Trip)
+    if owner is not None:
+        statement = statement.where(Trip.owner_digest == owner)
+    total = db.scalar(select(func.count()).select_from(statement.subquery())) or 0
     if offset >= total:
         return [], total
 
-    statement = select(Trip).order_by(Trip.created_at, Trip.id).offset(offset).limit(limit)
+    statement = statement.order_by(Trip.created_at, Trip.id).offset(offset).limit(limit)
     return list(db.scalars(statement)), total
 
 

@@ -41,7 +41,8 @@ FOLLOW_UP_LIMIT = 4  # Six initial search categories plus at most four follow-up
 
 def public_city_name(value: str) -> bool:
     parts = value.split(",")
-    return (1 <= len(value) <= 80 and len(parts) <= 2
+    return (1 <= len(value) <= 80 and len(parts) <= 3
+            and (len(parts) < 3 or parts[2].strip().casefold().endswith(" district"))
             and all(any(char.isalpha() for char in part) and all(
                 char.isalpha() or unicodedata.category(char).startswith("M") or char in " .'-"
                 for char in part
@@ -596,9 +597,9 @@ class ResearchExecutor:
         return self._fetch(query)
 
     def execute(self, requirements: ConfirmedTripRequirements, *, weather_relevant: bool = False,
-                today: date | None = None) -> ResearchResult:
+                today: date | None = None, on_verified=None) -> ResearchResult:
         started = perf_counter()
-        result = self._execute(requirements, weather_relevant=weather_relevant, today=today)
+        result = self._execute(requirements, weather_relevant=weather_relevant, today=today, on_verified=on_verified)
         result.latency_seconds = perf_counter() - started
         for operation, seconds, units, status in getattr(self.providers, "attempts", ()):
             usage = result.provider_usage.setdefault(operation.value, {
@@ -612,7 +613,7 @@ class ResearchExecutor:
         return result
 
     def _execute(self, requirements: ConfirmedTripRequirements, *, weather_relevant: bool = False,
-                 today: date | None = None) -> ResearchResult:
+                 today: date | None = None, on_verified=None) -> ResearchResult:
         today = today or datetime.now(IST).date()
         tasks = needs(requirements, weather_relevant=weather_relevant, today=today)
         result = ResearchResult()
@@ -629,6 +630,8 @@ class ResearchExecutor:
         result.completed_tasks.append(ResearchKind.GEO)
         result.coverage[ResearchKind.GEO] = True
         result.destination_context = context
+        if on_verified:
+            on_verified()
         pools = {}
         pending = {}
         cache_keys = {}
@@ -943,10 +946,10 @@ def more_accommodation(requirements: ConfirmedTripRequirements, context: Destina
                        previous: list[AccommodationCandidate], remaining: list[AccommodationCandidate],
                        quotas: QuotaStore, cache: ResearchStore, *, settings: ProviderSettings) -> AccommodationPage:
     """Continue a confirmed research session using its in-memory discovery results."""
-    city, _, state = requirements.destination.partition(",")
+    city, state, county = (requirements.destination.split(",") + ["", ""])[:3]
     if normalized(context.city) != normalized(city) or (
         state and normalized(context.region) != normalized(state)
-    ):
+    ) or (county and normalized(context.county or "").removesuffix("district") != normalized(county).removesuffix("district")):
         return AccommodationPage(gaps=["destination_mismatch"])
     if remaining:
         page = ResearchExecutor(None, cache).accommodation_page(context, requirements, previous=previous,

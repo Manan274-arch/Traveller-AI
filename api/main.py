@@ -17,6 +17,9 @@ from src.core.exceptions import (
 )
 
 logging.basicConfig(level=logging.DEBUG if settings.debug else logging.INFO)
+# HTTP client request URLs can contain provider credentials.
+for logger_name in ("httpx", "httpcore", "httpx2", "httpcore2", "groq", "openai"):
+    logging.getLogger(logger_name).setLevel(logging.WARNING)
 
 app = FastAPI(title=settings.app_name, version=settings.app_version, debug=settings.debug)
 
@@ -24,7 +27,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
-    allow_headers=["Content-Type"],
+    allow_headers=["Content-Type", "X-Traveller-CSRF"],
+    allow_credentials=True,
 )
 app.include_router(api_router)
 
@@ -51,7 +55,7 @@ async def handle_database_error(request: Request, exc: Exception) -> JSONRespons
 
 @app.exception_handler(TripStateConflictError)
 async def handle_trip_state_conflict(request: Request, exc: TripStateConflictError) -> JSONResponse:
-    return JSONResponse(status_code=409, content={"detail": str(exc)})
+    return JSONResponse(status_code=409, content={"detail": str(exc), "code": exc.code})
 
 
 @app.exception_handler(TripRequirementsValidationError)

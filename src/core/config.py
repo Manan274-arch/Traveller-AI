@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     app_name: str = "Traveller AI"
     app_version: str = "0.1.0"
     debug: bool = False
+    session_cookie_secure: bool = True
     daily_generation_limit: int = Field(default=4, ge=1)
     api_prefix: str = "/api/v1"
     cors_origins: list[str] = ["http://localhost:5173"]
@@ -25,6 +26,14 @@ class Settings(BaseSettings):
     database_direct_url: SecretStr | None = Field(
         default=None, validation_alias="DATABASE_DIRECT_URL"
     )
+
+
+    @field_validator("cors_origins")
+    @classmethod
+    def require_explicit_origins(cls, origins: list[str]) -> list[str]:
+        if any("*" in origin for origin in origins):
+            raise ValueError("Credentialed CORS requires explicit origins.")
+        return origins
 
 
 settings = Settings()

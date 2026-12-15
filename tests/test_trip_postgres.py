@@ -167,6 +167,9 @@ def test_upgrade_preserves_legacy_and_review_archives_original(postgres_database
         assert after["status"] == "legacy_needs_review"
         assert after["requirements"] is None
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0002"
+        command.upgrade(config, "head")
+        assert connection.scalar(text("SELECT owner_digest FROM trips WHERE id = :id"),
+                                 {"id": trip_id}) is None
 
     test_engine = engine.execution_options(schema_translate_map={None: schema})
     sessions = sessionmaker(bind=test_engine)

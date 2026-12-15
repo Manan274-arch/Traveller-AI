@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 from decimal import Decimal
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -185,8 +185,9 @@ def test_graph_ambiguity_does_not_compose_or_persist(trip, research, monkeypatch
 def test_generation_api_returns_structured_outcome(monkeypatch):
     import api.routes.itineraries as endpoint
     monkeypatch.setattr(endpoint, "generate_trip", lambda *args: GenerationResult(status="clarification_required"))
-    monkeypatch.setitem(app.dependency_overrides, get_db, lambda: None)
-    with TestClient(app) as client:
+    monkeypatch.setitem(app.dependency_overrides, get_db, lambda: MagicMock())
+    monkeypatch.setattr(endpoint, "_require_trip", lambda *args, **kwargs: None)
+    with TestClient(app, headers={"X-Traveller-CSRF": "1"}) as client:
         response = client.post(f"/api/v1/trips/{uuid4()}/itineraries", json={})
     assert response.status_code == 200 and response.json()["status"] == "clarification_required"
 

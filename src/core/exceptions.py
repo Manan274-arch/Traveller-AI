@@ -15,6 +15,10 @@ class DatabaseUnavailableError(Exception):
 class TripStateConflictError(Exception):
     """The operation is unavailable for the current trip state."""
 
+    def __init__(self, message: str, *, code: str = "trip_state_conflict") -> None:
+        super().__init__(message)
+        self.code = code
+
 
 class StoredTripDataError(Exception):
     """Stored trip requirements could not be interpreted safely."""

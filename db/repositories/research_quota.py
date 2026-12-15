@@ -55,33 +55,35 @@ class QuotaStore:
         self.sessions = sessions
 
     @contextmanager
-    def run(self, *, accommodation_follow_up: bool = False):
+    def run(self, *, accommodation_follow_up: bool = False, conversation: bool = False, refinement: bool = False):
         run_id = uuid4()
         with self.sessions.begin() as db:
             now = datetime.now(UTC)
-            bucket = "accommodation-follow-up" if accommodation_follow_up else "runs"
+            bucket = "refinement" if refinement else "conversation" if conversation else ("accommodation-follow-up" if accommodation_follow_up else "runs")
             daily = f"{bucket}:{period(now, 'day')}"
             counters = lock_counters(db, ["run-admission", daily])
             active = db.scalar(select(ResearchRun.id).where(
                 ResearchRun.finished.is_(False), ResearchRun.expires_at > now
             ).limit(1))
-            limit = 4 if accommodation_follow_up else settings.daily_generation_limit
+            limit = 12 if refinement else 30 if conversation else 4 if accommodation_follow_up else settings.daily_generation_limit
             if active is not None or counters[daily].used >= limit:
                 raise RunQuotaError("research concurrency or daily generation limit reached")
             counters[daily].used += 1
             db.add(ResearchRun(id=run_id, expires_at=now + timedelta(minutes=10)))
         try:
-            yield RunMeter(self.sessions, run_id, accommodation_follow_up=accommodation_follow_up)
+            yield RunMeter(self.sessions, run_id, accommodation_follow_up=accommodation_follow_up, conversation=conversation, refinement=refinement)
         finally:
             with self.sessions.begin() as db:
                 db.get(ResearchRun, run_id).finished = True
 
 
 class RunMeter:
-    def __init__(self, sessions: sessionmaker[Session], run_id: UUID, *, accommodation_follow_up: bool = False):
+    def __init__(self, sessions: sessionmaker[Session], run_id: UUID, *, accommodation_follow_up: bool = False, conversation: bool = False, refinement: bool = False):
         self.sessions = sessions
         self.run_id = run_id
         self.accommodation_follow_up = accommodation_follow_up
+        self.conversation = conversation
+        self.refinement = refinement
 
     def reserve(self, operation: Operation, units: int = 1, *, tokens: int = 0) -> UUID:
         if units <= 0 or tokens < 0 or (tokens and operation != Operation.GROQ):
@@ -89,6 +91,10 @@ class RunMeter:
         now = datetime.now(UTC)
         request_key = f"run:{self.run_id}:{operation}"
         limit = (1 if operation == Operation.GEOAPIFY else 0) if self.accommodation_follow_up else RUN_LIMITS[operation]
+        if self.conversation:
+            limit = int(operation == Operation.GROQ)
+        if self.refinement and operation not in {Operation.MATRIX, Operation.DIRECTIONS}:
+            limit = 0
         charges = {request_key: (units, limit, "units")}
         for scope, cap in GLOBAL_LIMITS[operation].items():
             charges[f"global:{operation}:{scope}:{period(now, scope)}"] = (units, cap, "units")

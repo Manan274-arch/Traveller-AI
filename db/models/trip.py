@@ -60,6 +60,7 @@ class Trip(Base):
     )
 
     id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
+    owner_digest: Mapped[str | None] = mapped_column(sa.String(64), index=True)
     origin: Mapped[str | None] = mapped_column(sa.Text)
     destination: Mapped[str] = mapped_column(sa.Text)
     additional_destinations: Mapped[list[str]] = mapped_column(

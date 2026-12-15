@@ -12,8 +12,14 @@ def save(db: Session, trip_id: UUID, result: GenerationResult) -> GenerationResu
     # Caller locks the parent trip row while allocating a version number.
     current = db.scalar(select(func.max(ItineraryVersion.version)).where(ItineraryVersion.trip_id == trip_id))
     result = result.model_copy(update={"itinerary_id": uuid4(), "version": (current or 0) + 1})
+    payload = result.model_dump(mode="json")
+    if result.calculation_inputs is not None:
+        payload["calculation_inputs"] = result.calculation_inputs.model_dump(mode="json")
+    if result.estimate_baseline:
+        payload["estimate_baseline"] = {key: value.model_dump(mode="json")
+                                        for key, value in result.estimate_baseline.items()}
     db.add(ItineraryVersion(id=result.itinerary_id, trip_id=trip_id, version=result.version,
-                            created_at=datetime.now(UTC), payload=result.model_dump(mode="json")))
+                            created_at=datetime.now(UTC), payload=payload))
     return result
 
 
@@ -23,3 +29,10 @@ def retrieve(db: Session, trip_id: UUID, version: int | None = None) -> Generati
         query = query.where(ItineraryVersion.version == version)
     row = db.scalar(query.order_by(ItineraryVersion.version.desc()).limit(1))
     return GenerationResult.model_validate(row.payload) if row else None
+
+
+def history(db: Session, trip_id: UUID, limit: int, offset: int):
+    stmt = select(ItineraryVersion.version, ItineraryVersion.created_at).where(
+        ItineraryVersion.trip_id == trip_id
+    ).order_by(ItineraryVersion.version.desc()).limit(limit).offset(offset)
+    return list(db.execute(stmt).mappings())

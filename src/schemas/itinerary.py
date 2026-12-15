@@ -31,6 +31,7 @@ class Candidates(BaseModel):
 
 class GenerationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    expected_version: int | None = Field(default=None, ge=1)
     allocations: dict[ExpenseCategory, MoneyAmount] | None = None
     local_rides_per_traveller_per_day: int | None = Field(default=None, ge=1, le=20)
     local_vehicle_km_per_day: Decimal | None = Field(default=None, gt=0, le=5000, allow_inf_nan=False)
@@ -140,9 +141,12 @@ class CandidateCounts(BaseModel):
 
 class GenerationResult(BaseModel):
     status: Literal["generated", "budget_incomplete", "clarification_required", "generation_failed"]
+    estimate_baseline: dict[ExpenseComponent, Expense] = Field(default_factory=dict, exclude=True)
+    calculation_inputs: GenerationRequest | None = Field(default=None, exclude=True)
     itinerary_id: UUID | None = None
     version: int | None = None
     itinerary: Itinerary | None = None
+    destination_query: str | None = None
     destination_resolution: DestinationResolution | None = None
     issues: list[Issue] = Field(default_factory=list)
     usage: dict[str, dict[str, int | float]] = Field(default_factory=dict)

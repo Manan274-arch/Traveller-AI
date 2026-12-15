@@ -92,13 +92,15 @@ def validate_destination(name: str, features: list[PlaceFeature]) -> Destination
 
 
 def resolve_destination(name: str, features: list[PlaceFeature]) -> DestinationResolution:
-    city, _, state = name.partition(",")
+    city, state, county = (name.split(",") + ["", ""])[:3]
     expected_region = normalized(state)
+    expected_county = normalized(county).removesuffix("district")
     matches = [
         feature for feature in features if is_indian(feature)
         and normalized(feature.properties.name) == normalized(city)
         and (not expected_region
              or normalized(feature.properties.region or feature.properties.state) == expected_region)
+        and (not expected_county or normalized(feature.properties.county).removesuffix("district") == expected_county)
         and ((feature.properties.layer or feature.properties.result_type) in {
               "locality", "localadmin", "city", "town", "village", "hamlet", "municipality", "isolated_dwelling"
              }

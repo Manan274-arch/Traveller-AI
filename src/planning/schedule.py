@@ -142,7 +142,9 @@ def _rebalance(trip: ConfirmedTripRequirements, known: dict[str, Attraction], pr
 
 
 def schedule(trip: ConfirmedTripRequirements, research: ResearchResult, candidates: Candidates,
-             proposal: Composition, providers: Providers, budget) -> Itinerary:
+             proposal: Composition, providers: Providers, budget, *,
+             previous_plan: Itinerary | None = None, reschedule_days: set[int] | None = None,
+             fixed_assignments: bool = False) -> Itinerary:
     issues = [Issue(code=gap.reason, detail=gap.kind.value) for gap in research.gaps]
     issues.append(Issue(code="provisional_schedule",
                         detail="Confirm travel-day and opening times. Unverified opening hours are unknown."))
@@ -159,7 +161,7 @@ def schedule(trip: ConfirmedTripRequirements, research: ResearchResult, candidat
     ) or (proposal.accommodation_id is not None and proposal.accommodation_id not in hotels):
         issues.append(Issue(code="invalid_model_references",
                             detail="The proposed itinerary referenced unknown candidates or days.", blocking=True))
-    journeys = _journeys(trip, research)
+    journeys = previous_plan.intercity if previous_plan else _journeys(trip, research)
     used = set()
     days = []
     modes = set(trip.transport.local_modes or ())
@@ -169,7 +171,7 @@ def schedule(trip: ConfirmedTripRequirements, research: ResearchResult, candidat
     if profile == "driving-car" and "public_transport" in modes:
         issues.append(Issue(code="road_proxy", detail="Driving legs are road estimates, not public-transit schedules."))
     cap = {"relaxed": 2, "balanced": 3, "fast": 4}.get(trip.preferences.pace or "balanced", 3)
-    assignments = _rebalance(trip, known, proposal, journeys, cap)
+    assignments = proposal.days if fixed_assignments else _rebalance(trip, known, proposal, journeys, cap)
     hotel_id = f"hotel:{selected_hotel.provider_id}" if selected_hotel else None
     routed_legs = {}
 
@@ -195,6 +197,10 @@ def schedule(trip: ConfirmedTripRequirements, research: ResearchResult, candidat
             issues.append(Issue(code="route_unverified", detail=f"Day {output.number}: {travel.origin_id} to {travel.destination_id}"))
 
     for day in range(1, trip.duration_days + 1):
+        if previous_plan is not None and reschedule_days is not None and day not in reschedule_days:
+            days.append(previous_plan.days[day - 1])
+            used.update(item.attraction.id for item in days[-1].activities if item.attraction)
+            continue
         refs = assignments[day-1]
         selected = [known[ref] for ref in dict.fromkeys(refs) if ref in known and known[ref].id not in used][:cap]
         start, end = _window(trip, day, journeys)
@@ -207,7 +213,7 @@ def schedule(trip: ConfirmedTripRequirements, research: ResearchResult, candidat
                 matrix = validate_matrix(providers.matrix(points, profile), points, profile)
             except (ProviderError, ValueError):
                 pass
-        if matrix:
+        if matrix and not fixed_assignments:
             order = [0]
             while len(order) < len(points):
                 order.append(min((i for i in range(len(points)) if i not in order),
@@ -274,6 +280,9 @@ def schedule(trip: ConfirmedTripRequirements, research: ResearchResult, candidat
                                    attribution=sources[e.source_id].attribution,
                                    retrieved_at=sources[e.source_id].retrieved_at, claim=e.claim.value)
                   for e in research.evidence.evidence if e.id in ids and e.source_id in sources]
+    if previous_plan:
+        references.extend(ref for ref in previous_plan.evidence
+                          and ref.id not in {item.id for item in references})
     if ids - {reference.id for reference in references}:
         issues.append(Issue(code="missing_evidence_reference", detail="A claim lacks a valid source.", blocking=True))
     # Map candidates can exist without a published description. Persist limited
