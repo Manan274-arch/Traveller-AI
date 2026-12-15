@@ -1,7 +1,11 @@
+import { lazy, Suspense } from 'react'
+import { Loading } from './ui'
 import { Compass } from 'lucide-react'
 import { Link, Route, Routes, useLocation } from 'react-router-dom'
 import { Landing } from './Landing'
 import { Discovery } from './Discovery'
+
+const Workspace = lazy(() => import('./itinerary/Workspace').then(module => ({ default: module.Workspace })))
 
 export function App() {
   const location = useLocation()
@@ -18,6 +22,7 @@ export function App() {
     <Routes>
       <Route path="/" element={<Landing />} />
       <Route path="/trips/:id" element={<Discovery key={location.pathname} />} />
+      <Route path="/trips/:id/itinerary" element={<Suspense fallback={<main className="shell simple"><Loading>Opening itinerary workspace...</Loading></main>}><Workspace key={location.pathname} /></Suspense>} />
       <Route path="*" element={<main className="shell panel not-found"><h1>Page not found</h1><Link to="/">Back to Traveller AI</Link></main>} />
     </Routes>
   </>

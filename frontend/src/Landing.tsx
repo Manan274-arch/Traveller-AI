@@ -95,17 +95,17 @@ export function Landing() {
         <h1 id="hero-title">Where to <em>next?</em></h1>
         <p className="hero-description">Tell us how you want to travel. We’ll help shape your ideas into an itinerary with routes, places to visit and a budget you can review.</p>
         <form onSubmit={start} className="planner">
-          <label className="sr-only" htmlFor="plan-prompt">Describe your trip</label>
+          <label className="prompt-label" htmlFor="plan-prompt">Trip ideas <span className="required-mark" aria-hidden="true">*</span> <small>For chat only</small></label>
           <textarea id="plan-prompt" ref={planning} placeholder="Describe the trip you have in mind…" maxLength={1200} required value={prompt} onChange={e => setPrompt(e.target.value)} />
           <div className="planner-actions">
-            <label className="destination-input"><MapPin size={17} /><span className="sr-only">Destination</span>
-              <input placeholder="Destination city" required maxLength={120} value={destination} onChange={e => setDestination(e.target.value)} />
+            <label className="destination-input"><MapPin size={17} /><span>Destination <b className="required-mark" aria-hidden="true">*</b></span>
+              <input placeholder="e.g. Jaipur, Rajasthan" required maxLength={120} value={destination} onChange={e => setDestination(e.target.value)} />
             </label>
-            <button className="button primary" disabled={starting || (loading && !page)}>{starting ? 'Starting…' : 'Start planning'} <ArrowRight size={17} /></button>
           </div>
+          <p className="form-key"><span className="required-mark">*</span> Required for the selected path</p>
           <div className="discovery-options">
-            <button className="button primary" disabled={starting || (loading && !page)} aria-label="Start planning in chat">Start planning in chat <ArrowRight size={17} /></button>
-            <button type="button" className="button secondary" disabled={starting || (loading && !page)} onClick={() => void begin(true)}>Guided questionnaire <ArrowRight size={17} /></button>
+            <button className="button primary" disabled={starting || (loading && !page)} >Describe your trip in chat <ArrowRight size={17} /></button>
+            <button type="button" className="button secondary" disabled={starting || (loading && !page)} onClick={() => void begin(true)}>Plan step by step <ArrowRight size={17} /></button>
           </div>
         </form>
         {starting && <Loading>Starting your trip?</Loading>}

@@ -25,7 +25,7 @@ export type Requirements = { destination: string; origin: string | null; duratio
   travel_dates: Dates | null; travellers: number | null; budget: { amount: string; currency: 'INR'; reserve_rate: string | null } | null;
   transport: Transport | null; accommodation: Accommodation | null; existing_bookings: Booking[] | null;
   preferences: { interests: string[]; pace: Pace | null; comfort: string | null; spending_priorities: string[]; notes: string[] };
-  hard_constraints: string[] }
+  hard_constraints: string[]; confirmed_expenses?: ConfirmedExpense[] }
 type PartialFields<T> = T extends unknown[] ? T : T extends object ? { [K in keyof T]?: PartialFields<T[K]> } : T
 export type RequirementsPatch = PartialFields<Requirements>
 export type Trip = { id: string; created_at: string; updated_at: string } & (
@@ -39,4 +39,39 @@ export type Turn = { status: string; reply: string; missing: string[]; saved: st
 export type RunOutcome = { status: string; version?: number | null; detail?: string; issues?: { code: string; detail: string }[];
   destination_resolution?: { status: string; candidates: { city: string; region: string; county?: string | null }[] } }
 export type Run = { id: string; status: 'queued' | 'running' | 'completed' | 'failed'; stages: string[]; outcome: RunOutcome | null }
-export type ItineraryResult = { status: 'generated' | 'budget_incomplete'; version: number; itinerary: { requirements: Requirements } }
+export type Point = [longitude: number, latitude: number]
+export type Attraction = { id: string; name: string; point: Point | null; description: string | null
+  visit_minutes: number; duration_estimated: boolean; opens_minute: number | null; closes_minute: number | null; evidence_ids: string[] }
+export type Activity = { kind: 'visit' | 'meal' | 'buffer' | 'transfer'; title: string
+  start_minute: number; end_minute: number; attraction: Attraction | null }
+export type Travel = { status: 'verified_network' | 'matrix_only' | 'straight_line_only' | 'unresolved'
+  profile: 'foot-walking' | 'driving-car'; distance_m: number | null; duration_s: number | null; geometry: Point[] | null }
+export type RouteLeg = { origin_id: string; destination_id: string; travel: Travel; attribution: string | null }
+export type ItineraryDay = { number: number; date: string | null; theme: string; activities: Activity[]; routes: RouteLeg[] }
+export type Evidence = { id: string; source_url: string; attribution: string; retrieved_at: string; claim: string }
+export type Category = 'accommodation' | 'intercity_transport' | 'local_transport' | 'food'
+export type Component = 'accommodation' | 'outbound_intercity' | 'return_intercity' | 'local_transport' | 'food'
+export type ConfirmedExpense = { id: string; category: Category; component: Component; direction?: 'outbound' | 'return' | null
+  booking_id?: string | null; amount: string; coverage: 'partial' | 'full' }
+export type Expense = { component: Component; status: 'estimated' | 'confirmed' | 'partial' | 'unknown' | 'not_applicable'
+  low: string | null; high: string | null; confirmed: string; evidence_ids: string[]; assumptions: string[] }
+export type Budget = { total: string; contingency_rate: string; planned_spending: string; reserved_budget: string
+  allocations: Record<Category, string>; expenses: Expense[]; confirmed_total: string; remaining_budget: string
+  known_low: string; known_high: string; estimated_high: string | null; complete: boolean
+  assessment: 'within_budget' | 'potential_overrun' | 'over_budget' | 'incomplete' }
+export type Property = { provider_id: string; name: string; point: Point | null; address: string | null
+  website?: string | null; booking_url?: string | null; search_url?: string | null
+  source?: { url: string; attribution: string; retrieved_at: string }; hard_requirements?: Record<string, 'unverified' | 'supported'> }
+export type Journey = { direction: 'outbound' | 'return'; mode: string | null; estimated_minutes: number | null
+  departs_at: string | null; arrives_at: string | null; booking_url: string | null; link_type: 'booking' | 'search' | null
+  road_route: Travel | null; evidence_ids: string[] }
+export type Itinerary = { requirements: Requirements; days: ItineraryDay[]
+  accommodation: Property | null; accommodation_alternatives: Property[]; intercity: Journey[]
+  local_modes: string[]; budget: Budget
+  evidence: Evidence[]; issues: { code: string; detail: string; blocking: boolean }[] }
+export type ItineraryResult = { status: 'generated' | 'budget_incomplete' | 'clarification_required' | 'generation_failed'
+  version: number | null; itinerary: Itinerary | null }
+
+export type RefinementResult = { status: 'confirmation_required' | 'clarification_required' | 'modified' | 'budget_incomplete' | 'unchanged'
+  result: ItineraryResult | null; detail: string | null }
+export type VehicleCosts = Partial<Pick<NonNullable<Transport['vehicle']>, 'mileage_km_per_litre' | 'fuel_price_inr_per_litre' | 'tolls_inr' | 'parking_inr'>>

@@ -22,7 +22,7 @@ const draft = (req = requirements): Trip => ({ id: tripId, created_at: '', updat
 const confirmed = (): Trip => ({ ...draft(ready), status: 'confirmed', requirements: ready })
 const turn = { status: 'clarification_required', reply: 'When would you like to travel?', missing: ['travel_dates'], rejected: [], saved: ['origin'],
   trip: draft({ ...requirements, origin: 'Delhi' }) }
-const completion = { version: 1, status: 'budget_incomplete', itinerary: { requirements: ready } }
+const completion = { version: 1, status: 'budget_incomplete', itinerary: { requirements: ready, accommodation: null, days: [], local_modes: [], budget: { expenses: [] }, evidence: [], issues: [] } }
 const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>()
 const answer = (data: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(data), { status }))
 const requestCount = (method: string, url: string) => fetchMock.mock.calls.filter(([input, init]) => input === url && init.method === method).length
@@ -41,6 +41,7 @@ class FakeStream extends EventTarget {
 
 beforeEach(() => {
   localStorage.clear()
+  sessionStorage.clear()
   streams = []
   fetchMock.mockReset()
   vi.stubGlobal('fetch', fetchMock)
@@ -62,10 +63,10 @@ describe('landing and discovery', () => {
     expect(screen.getByRole('heading', {name: 'Where to next?'})).toBeTruthy()
     expect(await screen.findByRole('link', { name: /Jaipur Draft/ })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Jaipur by train' }))
-    const input = screen.getByRole('textbox', { name: 'Describe your trip' })
+    const input = screen.getByRole('textbox', { name: /Trip ideas/ })
     expect((input as HTMLTextAreaElement).value).toContain('₹25,000')
     fireEvent.change(input, { target: { value: 'Four days from Delhi, please.' } })
-    const submit = screen.getByRole('button', { name: 'Start planning in chat' })
+    const submit = screen.getByRole('button', { name: 'Describe your trip in chat' })
     fireEvent.click(submit)
     fireEvent.click(submit)
     expect(await screen.findByText(turn.reply)).toBeTruthy()
@@ -92,8 +93,8 @@ describe('landing and discovery', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
     expect((await screen.findByRole('alert')).textContent).toContain('Could not reach Traveller AI')
     expect(input.value).toBe('My draft message')
-    fireEvent.click(screen.getByRole('button', { name: 'Review requirements' }))
-    expect((screen.getByRole('button', { name: 'Confirm requirements' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Review my trip' }))
+    expect((screen.getByRole('button', { name: 'Confirm my trip' }) as HTMLButtonElement).disabled).toBe(true)
     expect(screen.queryByRole('button', { name: 'Generate itinerary' })).toBeNull()
   })
 
@@ -106,9 +107,10 @@ describe('landing and discovery', () => {
     })
     show('/trips/' + tripId)
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
-    fireEvent.change(screen.getByRole('textbox', { name: 'Origin' }), { target: { value: 'Agra' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
-    expect((await screen.findByRole('alert')).textContent).toContain('Pick a city.')
+    fireEvent.change(screen.getByRole('textbox', { name: 'Where are you leaving from?' }), { target: { value: 'Agra' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Review my trip' }))
+    await screen.findByText('Pick a city.')
+    expect((await screen.findByRole('alert')).textContent).toContain('Check the highlighted details')
     const [, init] = fetchMock.mock.calls.find(([, options]) => options.method === 'PATCH')!
     expect(JSON.parse(String(init.body))).toEqual({ requirements: { origin: 'Agra' } })
     expect(ready.preferences.interests).toEqual(['Architecture'])
@@ -127,9 +129,9 @@ describe('generation', () => {
       return answer(init.method === 'GET' ? draft(ready) : confirmed())
     })
     show('/trips/' + tripId)
-    fireEvent.click(await screen.findByRole('button', { name: 'Review requirements' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Review my trip' }))
     expect(requestCount('POST', path + '/confirm')).toBe(0)
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm requirements' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm my trip' }))
     const generate = await screen.findByRole('button', { name: 'Generate itinerary' })
     fireEvent.click(generate); fireEvent.click(generate)
     await waitFor(() => expect(streams.length).toBe(1))
@@ -138,7 +140,7 @@ describe('generation', () => {
     expect(screen.getByText('Researching your destination')).toBeTruthy()
     finished = true
     act(() => streams[0].emit('completed', { status: 'budget_incomplete', version: 1 }, '2'))
-    expect(await screen.findByText('Your itinerary is saved')).toBeTruthy()
+    expect(await screen.findByText('This itinerary has no saved days to display.')).toBeTruthy()
     expect(screen.getByText(/Version 1/)).toBeTruthy()
     expect(requestCount('POST', path + '/runs/generation')).toBe(1)
     expect(streams[0].close).toHaveBeenCalled()
@@ -187,7 +189,7 @@ it('uses the existing run candidate index and returns to draft without generatin
   show('/trips/' + tripId)
   fireEvent.click(await screen.findByRole('button', { name: /Jaipur, Jaipur, Rajasthan/ }))
   expect(await screen.findByRole('heading', { name: 'Jaipur, Rajasthan' })).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'Review requirements' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Review my trip' })).toBeTruthy()
   const [, init] = fetchMock.mock.calls.find(([url]) => url.endsWith('/destination'))!
   expect(JSON.parse(String(init.body))).toEqual({ candidate_index: 0 })
   expect(requestCount('POST', path + '/runs/generation')).toBe(0)
@@ -195,7 +197,7 @@ it('uses the existing run candidate index and returns to draft without generatin
 })
 
 describe('guided discovery', () => {
-  it('starts without a prompt, retains fields across steps, and confirms through the shared API', async () => {
+  it('starts without a prompt, validates inline, adapts to the transport selection, and confirms through the shared API', async () => {
     let current = draft()
     fetchMock.mockImplementation((url, init) => {
       if (url.includes('limit=12')) return answer({ items: [], limit: 12, offset: 0, total: 0 })
@@ -213,31 +215,30 @@ describe('guided discovery', () => {
     show('/')
     await screen.findByText('No trips yet')
     fireEvent.change(screen.getByRole('textbox', { name: 'Destination' }), { target: { value: 'Jaipur' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Guided questionnaire' }))
-    expect(await screen.findByRole('heading', { name: 'Guided questionnaire' })).toBeTruthy()
-    fireEvent.change(screen.getByRole('textbox', { name: 'Origin' }), { target: { value: 'Delhi' } })
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Duration in days' }), { target: { value: '4' } })
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Number of travellers' }), { target: { value: '2' } })
-    fireEvent.change(screen.getByRole('combobox', { name: 'Date preference' }), { target: { value: 'exact' } })
-    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2027-02-10' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(screen.queryByRole('combobox', { name: 'Fuel type' })).toBeNull()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Outbound mode' }), { target: { value: 'own_car' } })
-    expect(screen.getByRole('combobox', { name: 'Fuel type' })).toBeTruthy()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Outbound mode' }), { target: { value: 'train' } })
-    expect(screen.queryByRole('combobox', { name: 'Fuel type' })).toBeNull()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Return journey needed?' }), { target: { value: 'yes' } })
-    fireEvent.change(screen.getByRole('spinbutton', { name: /Total budget/ }), { target: { value: '25000' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
-    expect((screen.getByRole('textbox', { name: 'Origin' }) as HTMLInputElement).value).toBe('Delhi')
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect((screen.getByRole('spinbutton', { name: /Total budget/ }) as HTMLInputElement).value).toBe('25000')
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    fireEvent.click(screen.getByRole('button', { name: 'I have no bookings' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(screen.getByRole('heading', { name: 'Review your trip' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Plan step by step' }))
+    expect(await screen.findByRole('heading', { name: 'Plan step by step' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Review my trip' }))
+    expect(screen.getByText('Enter the city you will leave from.')).toBeTruthy()
+    expect(requestCount('PATCH', path)).toBe(0)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Where are you leaving from?' }), { target: { value: 'Delhi' } })
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'How many days is the trip?' }), { target: { value: '4' } })
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'How many people are travelling?' }), { target: { value: '2' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'When would you like to travel?' }), { target: { value: 'exact' } })
+    fireEvent.change(screen.getByLabelText(/First day of your trip/), { target: { value: '2027-02-10' } })
+    const localCar = () => screen.getByRole('checkbox', { name: 'My own car' }) as HTMLInputElement
+    fireEvent.click(screen.getByRole('button', { name: 'My own car' }))
+    expect(localCar().checked).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Train' }))
+    expect(localCar().checked).toBe(false)
+    expect(screen.queryByText('Fuel and driving costs')).toBeNull()
+    fireEvent.change(screen.getByRole('combobox', { name: 'Will you need a return journey?' }), { target: { value: 'yes' } })
+    fireEvent.change(screen.getByRole('spinbutton', { name: /group budget/ }), { target: { value: '25000' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Have you booked anything already?' }), { target: { value: 'no' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Review my trip' }))
+    expect(await screen.findByRole('heading', { name: 'Review your trip' })).toBeTruthy()
+    expect(screen.getByText(/Trip details saved/)).toBeTruthy()
     expect(requestCount('POST', path + '/confirm')).toBe(0)
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm requirements' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm my trip' }))
     expect(await screen.findByRole('button', { name: 'Generate itinerary' })).toBeTruthy()
     expect(requestCount('PATCH', path)).toBe(1)
     expect(requestCount('POST', path + '/confirm')).toBe(1)
@@ -259,12 +260,94 @@ describe('guided discovery', () => {
     })
     show('/trips/' + tripId)
     fireEvent.click(await screen.findByRole('button', { name: 'Use questionnaire' }))
-    expect((screen.getByRole('textbox', { name: 'Origin' }) as HTMLInputElement).value).toBe('Delhi')
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Duration in days' }), { target: { value: '5' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save and switch to chat' }))
+    expect((screen.getByRole('textbox', { name: 'Where are you leaving from?' }) as HTMLInputElement).value).toBe('Delhi')
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'How many days is the trip?' }), { target: { value: '5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft and switch to chat' }))
     expect(await screen.findByRole('heading', { name: 'Trip conversation' })).toBeTruthy()
     expect(screen.getByText('5 days')).toBeTruthy()
     expect(screen.getByText('Delhi')).toBeTruthy()
     expect(requestCount('POST', path + '/messages')).toBe(0)
+  })
+})
+
+it('opens a generated trip from the existing list without starting another generation', async () => {
+  fetchMock.mockImplementation(url => {
+    if (url.includes('limit=12')) return answer({ items: [confirmed()], total: 1, offset: 0, limit: 12 })
+    if (url.includes('/messages?')) return answer([])
+    if (url.includes('/itineraries')) return answer(completion)
+    return answer(confirmed())
+  })
+  show('/')
+  fireEvent.click(await screen.findByRole('link', { name: /Jaipur From Delhi/ }))
+  expect(await screen.findByText(/Version 1/)).toBeTruthy()
+  expect(requestCount('POST', path + '/runs/generation')).toBe(0)
+})
+
+it.each(['train', 'bus', 'hired_taxi'] as const)('explicitly clears saved car details when changing to %s', (mode) => {
+  const transport: NonNullable<Requirements['transport']> = {
+    return_required: false, local_modes: ['walking'], intercity: { outbound: { mode: 'own_car', strength: 'preferred' }, return: null },
+    vehicle: { use_locally: false, fuel_type: 'petrol', mileage_km_per_litre: '15', fuel_price_inr_per_litre: null, tolls_inr: null, parking_inr: null },
+  }
+  const previous = { ...ready, transport }
+  const next = { ...previous, transport: { ...transport, intercity: { outbound: { mode, strength: 'preferred' as const }, return: null } } }
+  expect(requirementsPatch(previous, next)).toEqual({ transport: { intercity: { outbound: { mode } }, vehicle: null } })
+  const explicitLocal = { ...transport, vehicle: { ...transport.vehicle!, use_locally: true } }
+  expect(requirementsPatch({ ...previous, transport: explicitLocal }, { ...next, transport: { ...next.transport, vehicle: explicitLocal.vehicle } }))
+    .toEqual({ transport: { intercity: { outbound: { mode } } } })
+})
+
+it('preserves explicit local car and other transport choices after intercity changes', async () => {
+  fetchMock.mockImplementation((url, init) => {
+    if (url.includes('/messages?')) return answer([])
+    if (url.endsWith('/itineraries')) return answer({}, 404)
+    if (init.method === 'PATCH') return answer(draft(ready))
+    return answer(draft(ready))
+  })
+  show('/trips/' + tripId + '?mode=guided')
+  await screen.findByRole('heading', { name: 'Plan step by step' })
+  fireEvent.click(screen.getByRole('button', { name: 'My own car' }))
+  const car = screen.getByRole('checkbox', { name: 'My own car' }) as HTMLInputElement
+  expect(car.checked).toBe(true)
+  fireEvent.click(car)
+  expect(car.checked).toBe(false)
+  fireEvent.click(car)
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Walking' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Bus' }))
+  expect(car.checked).toBe(true)
+  expect((screen.getByRole('checkbox', { name: 'Walking' }) as HTMLInputElement).checked).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Review my trip' }))
+  await screen.findByText(/Trip details saved/)
+  const [, init] = fetchMock.mock.calls.find(([, options]) => options.method === 'PATCH')!
+  const transport = JSON.parse(String(init.body)).requirements.transport
+  expect(transport.intercity.outbound.mode).toBe('bus')
+  expect(transport.local_modes).toEqual(['walking'])
+  expect(transport.vehicle.use_locally).toBe(true)
+  expect(sessionStorage.getItem('traveller-auto-car:' + tripId)).toBeNull()
+})
+
+it('clears a previously saved automatic local-car default when reopening the editor', async () => {
+  const transport: NonNullable<Requirements['transport']> = {
+    return_required: true, intercity: { outbound: { mode: 'own_car', strength: 'preferred' }, return: null },
+    local_modes: ['walking'], vehicle: { use_locally: true, fuel_type: null, mileage_km_per_litre: null,
+      fuel_price_inr_per_litre: null, tolls_inr: null, parking_inr: null },
+  }
+  sessionStorage.setItem('traveller-auto-car:' + tripId, JSON.stringify(transport))
+  fetchMock.mockImplementation((url, init) => {
+    if (url.includes('/messages?')) return answer([])
+    if (url.endsWith('/itineraries')) return answer({}, 404)
+    if (init.method === 'PATCH') return answer(draft(ready))
+    return answer(draft({ ...ready, transport }))
+  })
+  show('/trips/' + tripId + '?mode=guided')
+  await screen.findByRole('heading', { name: 'Plan step by step' })
+  fireEvent.click(screen.getByRole('button', { name: 'Taxi' }))
+  expect((screen.getByRole('checkbox', { name: 'My own car' }) as HTMLInputElement).checked).toBe(false)
+  expect((screen.getByRole('checkbox', { name: 'Walking' }) as HTMLInputElement).checked).toBe(true)
+  expect(screen.queryByText('Fuel and driving costs')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Review my trip' }))
+  await screen.findByText(/Trip details saved/)
+  const [, init] = fetchMock.mock.calls.find(([, options]) => options.method === 'PATCH')!
+  expect(JSON.parse(String(init.body)).requirements.transport).toEqual({
+    intercity: { outbound: { mode: 'hired_taxi' } }, vehicle: null,
   })
 })

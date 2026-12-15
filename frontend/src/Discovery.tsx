@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowRight, Check, CircleCheck, Compass, MapPin, PencilLine, Send, Sparkles } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Compass, MapPin, PencilLine, Send, Sparkles } from 'lucide-react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { api, ApiError, errorMessage } from './api'
 import type { ItineraryResult, Message, Requirements, RequirementsPatch, Trip, Turn } from './contracts'
 import type { DiscoveryLaunch } from './Landing'
-import { RequirementsEditor } from './RequirementsEditor'
+import { formErrors, RequirementsEditor } from './RequirementsEditor'
 import { Loading, Notice } from './ui'
 import { useRun } from './useRun'
 
@@ -40,7 +40,7 @@ function dateText(r: Requirements) {
   return dates.earliest_start + ' to ' + dates.latest_start + ' (start window)'
 }
 
-function Summary({ r }: { r: Requirements }) {
+function Summary({ r, concise = false }: { r: Requirements; concise?: boolean }) {
   const mode = (m: NonNullable<Requirements['transport']>['intercity'], key: 'outbound' | 'return') => m?.[key]
     ? human(m[key].mode) + ' · ' + human(m[key].strength) : 'No preference supplied'
   const rows = [
@@ -50,7 +50,7 @@ function Summary({ r }: { r: Requirements }) {
     ['Group budget', r.budget ? currency(r.budget.amount) : 'Not supplied'],
     ['Outbound travel', mode(r.transport?.intercity ?? null, 'outbound')],
     ['Return travel', r.transport?.return_required === false ? 'One-way trip' : r.transport?.return_required === true ? mode(r.transport.intercity, 'return') : 'Not supplied'],
-    ['Local transport', r.transport?.local_modes?.map(human).join(', ') || 'Optional'],
+    ['Local transport', [...(r.transport?.vehicle?.use_locally ? ['My own car'] : []), ...(r.transport?.local_modes?.map(human) ?? [])].join(', ') || 'Optional'],
     ['Accommodation', [r.accommodation?.category, r.accommodation?.room_type].filter(Boolean).map(v => human(String(v))).join(' · ') || 'Optional'],
     ['Rooms and nights', r.accommodation?.room_count != null || r.accommodation?.stay_nights != null
       ? (r.accommodation?.room_count ?? 'Unspecified') + ' rooms · ' + (r.accommodation?.stay_nights ?? 'Unspecified') + ' nights' : 'Optional'],
@@ -63,7 +63,7 @@ function Summary({ r }: { r: Requirements }) {
     ['Existing bookings', r.existing_bookings?.length ? r.existing_bookings.map(b => b.label).join(', ') : r.existing_bookings ? 'None declared' : 'Not supplied'],
     ['Hard constraints', r.hard_constraints.join(', ') || 'None supplied'],
   ]
-  return <><dl className="summary-list">{rows.map(([title, value]) => <div key={title}><dt>{title}</dt><dd>{value}</dd></div>)}</dl>
+  return <><dl className="summary-list">{rows.filter(([title, value]) => !concise || !['Optional', 'Not supplied', 'None supplied'].includes(value) || ['Origin', 'Dates', 'Duration', 'Travellers', 'Group budget', 'Return travel', 'Existing bookings'].includes(title)).map(([title, value]) => <div key={title}><dt>{title}</dt><dd>{value}</dd></div>)}</dl>
     <p className="small-note">{r.budget?.reserve_rate == null ? 'Budget estimation defaults to a 10% contingency if none is supplied.' : 'Contingency: ' + (Number(r.budget.reserve_rate) * 100).toLocaleString('en-IN', {maximumFractionDigits: 2}) + '%.'}</p>
     <p className="small-note">{budgetScope}</p></>
 }
@@ -81,6 +81,7 @@ export function Discovery() {
   const [messages, setMessages] = useState<Message[]>([])
   const [text, setText] = useState(launch?.unsent ?? '')
   const [turn, setTurn] = useState<Turn | undefined>(launch?.initialTurn)
+  const [errorArea, setErrorArea] = useState(launch?.launchError ? 'message' : 'page')
   const [error, setError] = useState(launch?.launchError ?? '')
   const [loadError, setLoadError] = useState('')
   const [historyError, setHistoryError] = useState('')
@@ -88,6 +89,9 @@ export function Discovery() {
   const [busy, setBusy] = useState('')
   const [edit, setEdit] = useState(false)
   const [review, setReview] = useState(false)
+  const [feedback, setFeedback] = useState('')
+  const [reviewError, setReviewError] = useState('')
+  const [formFailure, setFormFailure] = useState<unknown>(null)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [revision, setRevision] = useState(0)
   const [result, setResult] = useState<ItineraryResult | null>(null)
@@ -153,13 +157,26 @@ export function Discovery() {
   }, [id, completedVersion, revision])
 
   useEffect(() => {
+    if (trip?.status !== 'confirmed' || !result?.itinerary) return
+    if (runId && (!run || run.status !== 'completed' || !completedVersion || completedVersion !== result.version)) return
+    void navigate('/trips/' + id + '/itinerary', { replace: true })
+  }, [id, trip?.status, runId, run, completedVersion, result, navigate])
+
+  useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight
   }, [messages])
+
+  useEffect(() => {
+    if (!review) return
+    const heading = document.getElementById('trip-review-heading')
+    heading?.focus({ preventScroll: true })
+    heading?.scrollIntoView?.({ block: 'start' })
+  }, [review])
 
   async function perform(name: string, task: () => Promise<void>) {
     if (lock.current) return
     lock.current = true
-    setBusy(name); setError('')
+    setBusy(name); setError(''); setErrorArea(name === 'message' || name === 'generation' ? name : 'page')
     try { await task() } catch (err) { setError(errorMessage(err)) }
     finally { lock.current = false; setBusy('') }
   }
@@ -175,26 +192,46 @@ export function Discovery() {
       if (reply.status !== 'provider_unavailable') setText('')
     })
   }
-  function save(patch: RequirementsPatch) {
-    void perform('save', async () => {
-      if (Object.keys(patch).length) {
-        setTrip(await api.update(id, patch)); setTurn(undefined); setReview(false)
-      }
-      setEdit(false)
-    })
-  }
-
   async function saveQuestionnaire(patch: RequirementsPatch) {
-    if (Object.keys(patch).length) {
-      setTrip(await api.update(id, patch))
+    const updated = Object.keys(patch).length ? await api.update(id, patch) : trip
+    if (!updated || updated.status === 'legacy_needs_review') throw new Error('Open the trip before changing its details.')
+    if (updated !== trip) {
+      setTrip(updated)
       setTurn(undefined)
     }
+    return updated.requirements
   }
 
-  async function confirm() {
-    setTrip(await api.confirm(id))
-    setReview(false)
-    setTurn(undefined)
+  function showReview() {
+    setReview(true)
+    setMobileOpen(true)
+
+  }
+
+  async function saveForReview(patch: RequirementsPatch) {
+    const requirements = await saveQuestionnaire(patch)
+    setReviewError(''); setFormFailure(null); setEdit(false)
+    setFeedback('Trip details saved. Check them before confirming.')
+    showReview()
+    return requirements
+  }
+
+  function confirm() {
+    void perform('confirm', async () => {
+      setReviewError('')
+      try {
+        setTrip(await api.confirm(id))
+        setTurn(undefined)
+        setFeedback('Trip confirmed. You can now generate your itinerary.')
+      } catch (err) {
+        const info = formErrors(err)
+        if (Object.keys(info.fields).length) {
+          setFormFailure(err)
+          setReview(false)
+          if (!guided) setEdit(true)
+        } else setReviewError(info.notice)
+      }
+    })
   }
 
   if (loadError) return <main className="shell simple"><Link to="/" className="back"><ArrowLeft size={16} /> Back to trips</Link><Notice>{loadError} <button className="text-button" onClick={() => setRevision(n => n + 1)}>Try again</button></Notice></main>
@@ -211,39 +248,52 @@ export function Discovery() {
   const retrievingVersion = Boolean(completedVersion && result?.version !== completedVersion)
   const canGenerate = trip.status === 'confirmed' && !blocked && itineraryChecked && !resultError && !retrievingVersion
 
+  const reviewContent = <>
+    {missing.length > 0 && <div className="missing"><strong>Still needed</strong><p>{missing.join(', ')}.</p></div>}
+    <Summary r={r} concise />
+    <div className="editor-submit">
+      {feedback && <p className="success-feedback" role="status">{feedback}</p>}
+      {reviewError && <Notice>{reviewError}</Notice>}
+      {error && errorArea === 'generation' && <Notice>{error}</Notice>}
+      <div className="review-actions">
+        <button className="button secondary" disabled={blocked} onClick={() => {
+          setFormFailure(null); setReview(false); setFeedback(''); setReviewError('')
+          if (!guided) setEdit(true)
+        }}>Edit my trip</button>
+        {trip.status === 'confirmed' ? <button className="button primary" disabled={!canGenerate} onClick={() => void perform('generation', async () => {
+          select(await api.generate(id, result?.version ?? undefined))
+          if (guided) chooseMode('chat')
+        })}><Sparkles size={16} /> {busy === 'generation' || active ? 'Starting itinerary?' : result ? 'Generate new version' : 'Generate itinerary'}</button>
+        : <button className="button primary" disabled={blocked || missing.length > 0} onClick={confirm}>
+          {busy === 'confirm' ? 'Confirming your trip?' : 'Confirm my trip'} <Check size={16} />
+        </button>}
+      </div>
+    </div>
+  </>
+
   return <main className="shell discovery">
     <Link to="/" className="back"><ArrowLeft size={16} /> My trips</Link>
     <div className="discovery-title"><div><p className="eyebrow"><MapPin size={15} /> TRIP DISCOVERY</p><h1>{r.destination}</h1></div>
       <span className={'state ' + (trip.status === 'confirmed' ? 'confirmed' : '')}>{trip.status === 'confirmed' ? <><Check size={15} /> Confirmed</> : 'Draft'}</span></div>
-    {error && <Notice>{error}</Notice>}
-    {guided && !active ? <section className="panel guided-panel" aria-labelledby="guided-heading">
+    {error && errorArea === 'page' && <Notice>{error}</Notice>}
+    {guided && !active ? <section className="panel guided-panel" aria-labelledby={review ? "trip-review-heading" : "guided-heading"}>
       <div className="panel-heading"><div className="icon-tile"><PencilLine size={19} /></div><div>
-        <h2 id="guided-heading">Guided questionnaire</h2><p>Work through your trip details at your own pace.</p>
+        <h2 id={review ? "trip-review-heading" : "guided-heading"} tabIndex={review ? -1 : undefined}>{review ? "Review your trip" : "Plan step by step"}</h2><p>{review ? "Check your details and confirm when you are ready." : "Start with the essentials. Personalise only if you want to."}</p>
       </div></div>
       <div className="requirements-body">
-        <RequirementsEditor initial={r} save={save} cancel={() => chooseMode('chat')} busy={blocked} guide={{
-          canConfirm: (draft) => missingFields(draft).length === 0,
-          review: (draft) => <><h3 className="questionnaire-review">Review your trip</h3>
-            {missingFields(draft).length > 0 && <div className="missing"><strong>Required before confirmation</strong>
-              <p>{missingFields(draft).join(', ')}.</p></div>}
-            <Summary r={draft} />
-          </>,
-          confirm: (patch) => void perform('confirm', async () => {
-            await saveQuestionnaire(patch)
-            await confirm()
-            setMobileOpen(true)
+        {review ? reviewContent : <RequirementsEditor tripId={id} initial={r} save={saveForReview} failure={formFailure}
+          switchToChat={async (patch) => {
+            const requirements = await saveQuestionnaire(patch)
+            setFeedback('Draft saved. Continue in chat whenever you are ready.')
+            setFormFailure(null)
             chooseMode('chat')
-          }),
-          switchToChat: (patch) => void perform('save', async () => {
-            await saveQuestionnaire(patch)
-            chooseMode('chat')
-          }),
-        }} />
+            return requirements
+          }} />}
       </div>
     </section> : <div className="discovery-grid">
       <section className="panel conversation" aria-labelledby="conversation-heading">
         <div className="panel-heading"><div className="icon-tile"><Compass size={19} /></div><div><h2 id="conversation-heading">Trip conversation</h2><p>Share details and review what was saved.</p></div>
-          {!result && <button className="button secondary compact discover-switch" disabled={blocked || edit} onClick={() => chooseMode('guided')}>Use questionnaire</button>}
+          {(!result || trip.status === 'draft') && <button className="button secondary compact discover-switch" disabled={blocked || edit} onClick={() => { setReview(false); setFeedback(''); setFormFailure(null); chooseMode('guided') }}>Use questionnaire</button>}
         </div>
         <div className="conversation-log" ref={log} role="log" aria-label="Conversation messages">
           {!historyReady && <Loading>Loading conversation…</Loading>}
@@ -256,9 +306,10 @@ export function Discovery() {
         </div>
         {clarification.length > 0 && trip.status !== 'confirmed' && <p className="clarification-note">To clarify: {clarification.map(label).join(', ')}.</p>}
         {turn?.rejected.length ? <Notice>{turn.rejected.map(item => human(item.field)).join(', ')} still need clarification.</Notice> : null}
-        {!result && itineraryChecked && !completedVersion && <form className="composer" onSubmit={send}>
-          <label className="sr-only" htmlFor="trip-message">Message Traveller AI</label>
-          <textarea id="trip-message" value={text} onChange={e => setText(e.target.value)} placeholder="Add a detail or answer a question…" maxLength={1200} required />
+        {error && errorArea === 'message' && <Notice>{error}</Notice>}
+        {(!result || trip.status === 'draft') && itineraryChecked && (!completedVersion || trip.status === 'draft') && <form className="composer" onSubmit={send}>
+          <div className="composer-field"><label htmlFor="trip-message">Message Traveller AI <span className="required-mark" aria-hidden="true">*</span></label>
+          <textarea id="trip-message" value={text} onChange={e => setText(e.target.value)} placeholder="Add a detail or answer a question…" maxLength={1200} required /></div>
           <button className="button primary" disabled={blocked || !historyReady || !text.trim()} aria-label="Send message"><Send size={17} /></button>
         </form>}
         {!!locations.length && outcome?.status === 'clarification_required' && runId && <div className="run-panel">
@@ -277,31 +328,27 @@ export function Discovery() {
         {connection && <div className="run-panel"><p role="status">{connection}</p><button className="text-button" onClick={retry}>Reconnect to run</button></div>}
         {outcome?.status === 'clarification_required' && locations.length === 0 &&
           <div className="run-panel"><Notice>{outcome.detail || 'The destination needs clarification. Edit the requirements before trying again.'}</Notice></div>}
+        {result && <div className="run-panel"><Link className="text-button" to={'/trips/' + id + '/itinerary'}>Open the saved itinerary <ArrowRight size={16} /></Link></div>}
         {retrievingVersion && !resultError && <div className="run-panel"><Loading>Opening the saved itinerary?</Loading></div>}
         {resultError && <div className="run-panel"><Notice>{resultError} <button className="text-button" onClick={() => setRevision(n => n + 1)}>Retry retrieval</button></Notice></div>}
-        {result && <div className="run-panel completion"><CircleCheck size={23} /><div><h3>Your itinerary is saved</h3>
-          <p>{result.itinerary.requirements.destination} · {result.itinerary.requirements.duration_days} days · Version {result.version}</p>
-          <p>{result.status === 'budget_incomplete' ? 'Some costs are still unknown.' : 'Itinerary generation completed.'}</p></div></div>}
       </section>
       <aside className={'panel requirements ' + (mobileOpen ? 'expanded' : '')}>
         <button type="button" className="mobile-requirements" aria-expanded={mobileOpen} aria-controls="requirements-content" onClick={() => setMobileOpen(!mobileOpen)}>
           Trip requirements <span>{mobileOpen ? '−' : '+'}</span>
         </button>
         <div className="requirements-content" id="requirements-content">
-          <div className="panel-heading"><div><h2>{review ? 'Review your trip' : 'Trip requirements'}</h2><p>{review ? 'Check the details before confirming.' : 'Details currently saved to this trip.'}</p></div>
-            {!edit && <button className="button secondary compact" disabled={blocked} onClick={() => setEdit(true)}><PencilLine size={15} /> Edit</button>}</div>
+          <div className="panel-heading"><div><h2 id={review ? 'trip-review-heading' : undefined} tabIndex={review ? -1 : undefined}>{review ? 'Review your trip' : 'Trip requirements'}</h2><p>{review ? 'Check the details before confirming.' : 'Details currently saved to this trip.'}</p></div>
+            {!edit && <button className="button secondary compact" disabled={blocked} onClick={() => { setFormFailure(null); setEdit(true) }}><PencilLine size={15} /> Edit</button>}</div>
           <div className="requirements-body">
-            {edit ? <RequirementsEditor initial={r} save={save} cancel={() => setEdit(false)} busy={!!busy} /> : <>
-              {missing.length > 0 && <div className="missing"><strong>Required before confirmation</strong><p>{missing.join(', ')}.</p></div>}
-              <Summary r={r} />
-              <div className="review-actions">
-                {trip.status === 'confirmed' ? <button className="button primary" disabled={!canGenerate} onClick={() => void perform('generation', async () => {
-                  select(await api.generate(id, result?.version))
-                })}><Sparkles size={16} /> {active ? 'Generating…' : result ? 'Generate new version' : 'Generate itinerary'}</button>
-                : review ? <button className="button primary" disabled={blocked || missing.length > 0} onClick={() => void perform('confirm', confirm)}>Confirm requirements <Check size={16} /></button>
-                : <button className="button primary" disabled={blocked} onClick={() => setReview(true)}>Review requirements <ArrowRight size={16} /></button>}
-              </div>
-            </>}
+            {edit ? <RequirementsEditor tripId={id} initial={r} save={saveForReview} failure={formFailure} cancel={() => setEdit(false)} />
+              : review || trip.status === 'confirmed' ? reviewContent : <>
+                {missing.length > 0 && <div className="missing"><strong>Still needed</strong><p>{missing.join(', ')}.</p></div>}
+                <Summary r={r} concise />
+                {feedback && <p className="success-feedback" role="status">{feedback}</p>}
+                <div className="review-actions">
+                  <button className="button primary" disabled={blocked} onClick={showReview}>Review my trip <ArrowRight size={16} /></button>
+                </div>
+              </>}
           </div>
         </div>
       </aside>

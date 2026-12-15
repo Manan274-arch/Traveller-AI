@@ -1,0 +1,48 @@
+import { ApiError } from '../api'
+import type { Category, Component, Expense, ItineraryResult } from '../contracts'
+
+export const categories: Record<Category, string> = {
+  accommodation: 'Accommodation', intercity_transport: 'Intercity travel', local_transport: 'Local travel', food: 'Food',
+}
+export const components: Record<Component, { category: Category; label: string }> = {
+  accommodation: { category: 'accommodation', label: 'Accommodation' },
+  outbound_intercity: { category: 'intercity_transport', label: 'Journey there' },
+  return_intercity: { category: 'intercity_transport', label: 'Journey back' },
+  local_transport: { category: 'local_transport', label: 'Local travel' },
+  food: { category: 'food', label: 'Food' },
+}
+const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 })
+export const rupees = (amount: string | number) => currency.format(Number(amount))
+export function expenseAmount(expense?: Expense) {
+  if (!expense || expense.low == null || expense.high == null) return 'Unknown'
+  return Number(expense.low) === Number(expense.high) ? rupees(expense.low) : rupees(expense.low) + '–' + rupees(expense.high)
+}
+export function expenseLabel(expense: Expense) {
+  return expense.status === 'estimated' ? (expense.evidence_ids.length ? 'Estimate based on sources' : 'Calculated estimate')
+    : { confirmed: 'Confirmed', partial: 'Partly confirmed', unknown: 'Unknown', not_applicable: 'Not applicable' }[expense.status]
+}
+export function workspaceError(error: unknown) {
+  if (error instanceof ApiError) {
+    if (error.code === 'stale_version') return 'This itinerary has a newer version. Load it before making changes.'
+    if (error.status === 409 && error.message.includes('Allocations')) return 'Make the four amounts add up to the planned spending ceiling shown above.'
+    if (error.status === 409) return 'The trip changed and these edits could not be saved. Load the latest itinerary and review the details.'
+    if (error.status === 422) return 'Check the amounts and required fields, then try again.'
+    if (error.status === 429 || error.code === 'quota_exhausted') return 'This feature has reached its usage limit. Try again later.'
+    if (error.status === 0) return 'Could not reach Traveller AI. Check your connection and try again.'
+  }
+  return 'This action could not be completed. Please try again.'
+}
+
+export function publicLink(raw?: string | null) {
+  try {
+    const url = new URL(raw ?? '')
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url : null
+  } catch { return null }
+}
+
+export type SavedItinerary = ItineraryResult & { itinerary: NonNullable<ItineraryResult['itinerary']>; version: number }
+export function isSaved(result: ItineraryResult | null | undefined): result is SavedItinerary {
+  return !!result?.itinerary && result.version != null
+}
+export type Save = (task: () => Promise<import('../contracts').RefinementResult>) => Promise<void>
+

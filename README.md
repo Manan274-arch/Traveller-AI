@@ -63,10 +63,10 @@ to override the proxy target or configure an API origin. A direct API origin
 must allow the frontend's exact origin and be compatible with same-site cookies.
 Keep provider credentials and database URLs in the backend environment only.
 
-Phase 6A includes a four-stage guided questionnaire and a discovery conversation.
+Phase 6A includes a compact guided trip form and a discovery conversation.
 Both work on the same saved trip and lead to explicit confirmation, SSE progress
-and a minimal itinerary completion view. The landing page offers both paths.
-Save the questionnaire draft before switching to chat. Structured edits use
+and the persisted itinerary workspace. The landing page offers both paths.
+Review the saved essentials before confirming, or save a draft and switch to chat. Structured edits use
 the requirements endpoint without invoking the LLM.
 Runs started on this browser can be recovered while their saved run IDs remain
 available. Itinerary maps and the full itinerary workspace are outside this phase.
@@ -75,6 +75,20 @@ Run `npm.cmd run typecheck`, `npm.cmd run lint`, `npm.cmd test` and
 `npm.cmd run build` from `frontend/`. The frontend tests mock API calls.
 The hero image is a resized rendition of [Hawa Mahal 2011](https://commons.wikimedia.org/wiki/File:Hawa_Mahal_2011.jpg)
 by Marcin Bia?ek, licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
+Generated trips open a day-by-day timeline and Leaflet map at
+`/trips/{id}/itinerary`. The map uses the saved coordinates and geometry.
+Solid lines show verified network geometry. Dashed straight connections
+show approximate legs, and unavailable routes are omitted. The workspace has Budget, Accommodation, and Transport sections. Budget and
+vehicle cost edits use the current saved version. Accommodation search runs
+only on request and does not change the selected stay. The API does not
+provide property-level prices in saved accommodation records, so category
+estimates are shown separately.
+
+The default basemap uses the public [OpenStreetMap standard tiles](https://operations.osmfoundation.org/policies/tiles/)
+with visible attribution and normal browser caching. Set `VITE_MAP_TILE_URL`
+and `VITE_MAP_ATTRIBUTION` in `frontend/.env` to use another suitable tile
+service. Keep attribution visible and follow the selected provider's terms.
 
 ## Conversational API
 
