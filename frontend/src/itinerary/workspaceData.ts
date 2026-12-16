@@ -11,7 +11,7 @@ export const components: Record<Component, { category: Category; label: string }
   local_transport: { category: 'local_transport', label: 'Local travel' },
   food: { category: 'food', label: 'Food' },
 }
-const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 })
+const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0, maximumFractionDigits: 2 })
 export const rupees = (amount: string | number) => currency.format(Number(amount))
 export function expenseAmount(expense?: Expense) {
   if (!expense || expense.low == null || expense.high == null) return 'Unknown'
@@ -19,7 +19,7 @@ export function expenseAmount(expense?: Expense) {
 }
 export function expenseLabel(expense: Expense) {
   return expense.status === 'estimated' ? (expense.evidence_ids.length ? 'Estimate based on sources' : 'Calculated estimate')
-    : { confirmed: 'Confirmed', partial: 'Partly confirmed', unknown: 'Unknown', not_applicable: 'Not applicable' }[expense.status]
+    : { confirmed: 'Confirmed', partial: 'Partly confirmed', unknown: 'Estimate unavailable', not_applicable: 'Not applicable' }[expense.status]
 }
 export function workspaceError(error: unknown) {
   if (error instanceof ApiError) {

@@ -2,18 +2,18 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { BedDouble, ExternalLink } from 'lucide-react'
 import { api } from '../api'
 import type { Property } from '../contracts'
-import { Loading, Notice } from '../ui'
+import { Loading, Notice, Overlay } from '../ui'
 import { WorkspaceForm } from './WorkspaceForm'
 import { ExpenseSummary } from './BudgetPanel'
-import { publicLink, workspaceError, type SavedItinerary, type Save } from './workspaceData'
+import { publicLink, rupees, workspaceError, type SavedItinerary, type Save } from './workspaceData'
 
 function PropertyCard({ property, children }: { property: Property; children?: ReactNode }) {
   const links = [
-    ['Property website', property.website], ['Booking page', property.booking_url], ['Search for this stay', property.search_url],
+    ['Property website', property.website], ['Check prices', property.booking_url], ['Search for this stay', property.search_url],
   ] as const
   const source = publicLink(property.source?.url)
   return <article className="property-card">
-    <div className="icon-tile"><BedDouble size={20} /></div>
+    <div className="property-art" aria-hidden="true"><BedDouble size={34} /></div>
     <div><h3>{property.name}</h3><p>{property.address || 'Address unavailable'}</p>
       <p className="small-note">Property price and budget fit are unverified.</p>
       {Object.values(property.hard_requirements ?? {}).includes('unverified') && <p className="small-note">Check whether the property meets your must-have requirements.</p>}
@@ -70,40 +70,47 @@ export function AccommodationPanel({ id, snapshot, save, readOnly, editing }: { 
   const options = [...new Map([...(plan.accommodation_alternatives ?? []), ...additional].map(property => [property.provider_id, property])).values()]
   const estimate = plan.budget.expenses.find(expense => expense.component === 'accommodation')
   return <section className="workspace-topic" aria-label="Accommodation">
-    <section className="panel topic-panel"><h2>Your stay</h2>
+    <header className="stay-heading"><div><h2>Your stay</h2><p>Compare the selected stay and other options in {plan.requirements.destination}.</p></div>
+      <div className="stay-facts">
+        <span>{plan.requirements.travellers} travellers</span>
+        {prefs?.room_count != null && <span>{prefs.room_count} {prefs.room_count === 1 ? 'room' : 'rooms'}</span>}
+        {prefs?.stay_nights != null && <span>{prefs.stay_nights} {prefs.stay_nights === 1 ? 'night' : 'nights'}</span>}
+        {!!prefs?.stay_nights && plan.budget.allocations.accommodation != null && <span>{rupees(Math.round(Number(plan.budget.allocations.accommodation) / prefs.stay_nights))} nightly group target</span>}
+      </div>
+    </header>
+    {prefs?.category && <p className="small-note">Requested stay category: {{ budget: 'Budget', mid_range: 'Mid-range', premium: 'Premium' }[prefs.category]}</p>}
+    <div className="stay-overview">
+    <section className="panel topic-panel selected-stay" aria-label="Selected stay">
       {plan.accommodation ? <PropertyCard property={plan.accommodation} /> : <p>No accommodation was selected for this itinerary.</p>}
       <p className="small-note">{[
-        prefs?.category && { budget: 'Budget', mid_range: 'Mid-range', premium: 'Premium' }[prefs.category],
         prefs?.room_type === 'private' ? 'Private room' : prefs?.room_type === 'shared' ? 'Shared room' : '',
-        prefs?.room_count != null && prefs.room_count + (prefs.room_count === 1 ? ' room' : ' rooms'),
-        prefs?.stay_nights != null && prefs.stay_nights + (prefs.stay_nights === 1 ? ' night' : ' nights'),
-      ].filter(Boolean).join(' · ') || 'No room or stay preferences were specified.'}</p>
+      ].filter(Boolean).join(' · ')}</p>
     </section>
-    <section className="panel topic-panel"><h2>Group accommodation cost</h2>
+    <section className="panel topic-panel stay-cost"><h2>Group accommodation cost</h2>
       <p>{estimate?.status === 'confirmed' ? 'Your recorded accommodation expense.' :
         'This is a category-level estimate when available. It does not establish the price of the selected property.'}</p>
       <ExpenseSummary expense={estimate} />
       <p className="small-note">Availability and property prices should be checked with the property or booking provider.</p>
     </section>
-    <section className="panel topic-panel"><h2>Other stays</h2>
+    </div>
+    <section className="panel topic-panel alternative-stays"><h2>Other stays</h2>
       {!options.length && <p>No alternatives are currently listed.</p>}
       <div className="property-list">{options.map(property =>
         <PropertyCard key={property.provider_id} property={property}>
           {!readOnly && plan.accommodation?.provider_id !== property.provider_id && <button type="button"
-            className="button secondary compact" disabled={editing || busy} onClick={() => setChoice(property)}>
+            className="button secondary compact" aria-haspopup="dialog" disabled={editing || busy} onClick={event => { event.currentTarget.focus(); setChoice(property) }}>
             Review this stay
           </button>}
         </PropertyCard>)}</div>
-      {!readOnly && choice && <div className="restore-choice">
-        <h3>Switch to {choice.name}?</h3>
-        <p>Price and budget fit are unverified. Traveller AI will check the updated schedule before saving.</p>
+      {!readOnly && choice && <Overlay title={'Switch to ' + choice.name + '?'} open close={() => setChoice(undefined)}>
+        <PropertyCard property={choice} /><p>We will check the updated schedule before saving.</p>
         {options.some(property => property.provider_id === choice.provider_id) ?
           <WorkspaceForm busy={editing || busy} label="Confirm stay change" success="Stay updated." submit={async () => {
             await save(() => api.refine(id, snapshot.version, { kind: 'replace_accommodation', alternative_id: choice.provider_id }))
             setChoice(undefined); setFeedback('Stay updated.')
           }}><button type="button" className="text-button" onClick={() => setChoice(undefined)}>Cancel</button></WorkspaceForm>
           : <Notice>This option expired. Find more stays to choose again.</Notice>}
-      </div>}
+      </Overlay>}
       {!readOnly && <>
         <button className="button secondary" disabled={busy || editing} onClick={() => void discover()}>{busy ? 'Looking for stays…' : 'Find more stays'}</button>
         {busy && <Loading>Looking for additional accommodation…</Loading>}

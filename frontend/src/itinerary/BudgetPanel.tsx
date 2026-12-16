@@ -1,4 +1,6 @@
 import { useRef, useState } from 'react'
+import { BedDouble, CircleDollarSign, Plus, Settings, Shield, TrainFront, Utensils, Wallet } from 'lucide-react'
+import { Overlay } from '../ui'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api'
 import type { Booking, Category, Component, ConfirmedExpense, Expense } from '../contracts'
@@ -7,11 +9,14 @@ import { categories, components, expenseAmount, expenseLabel, rupees, type Saved
 
 const assessments = { within_budget: 'Estimated within budget', potential_overrun: 'May exceed budget', over_budget: 'Above budget', incomplete: 'Costs incomplete' }
 const names = Object.keys(categories) as Category[]
+const colours = { accommodation: '#d5a64c', intercity_transport: '#427c9b', local_transport: '#779578', food: '#bd6a50' }
+const categoryIcons = { accommodation: BedDouble, intercity_transport: TrainFront, local_transport: Wallet, food: Utensils }
+const summaryAmount = (amount: string) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(amount))
 const countsFor = (booking: Booking, component: Component) =>
   booking.kind === 'intercity' ? component === booking.direction + '_intercity' : booking.kind === component
 
 export function ExpenseSummary({ expense }: { expense?: Expense }) {
-  if (!expense) return <p>Amount unknown</p>
+  if (!expense || expense.status === 'unknown') return <p>No estimate available yet.</p>
   return <div className="expense-display">
     <div><strong>{expense.status === 'not_applicable' ? '—' : expenseAmount(expense)}</strong><small>{expenseLabel(expense)}</small></div>
     {expense.status === 'partial' && <p>{rupees(expense.confirmed)} recorded. {expense.low == null ? 'The rest is unknown.' : 'The displayed range includes the recorded amount.'}</p>}
@@ -22,6 +27,16 @@ export function ExpenseSummary({ expense }: { expense?: Expense }) {
 export function BudgetPanel({ id, snapshot, save, busy, readOnly = false }: { id: string; snapshot: SavedItinerary; save: Save; busy: boolean; readOnly?: boolean }) {
   const { budget, requirements } = snapshot.itinerary
   const version = snapshot.version
+  const [panel, setPanel] = useState<'expense' | 'settings'>()
+  const ceiling = Number(budget.planned_spending)
+  const estimatedCategories = new Set(budget.expenses.filter(item => item.low != null && item.status !== 'not_applicable')
+    .map(item => components[item.component].category)).size
+  let position = 0
+  const segments = names.map(name => {
+    const start = position
+    position += ceiling > 0 ? Number(budget.allocations[name]) / ceiling * 100 : 0
+    return colours[name] + ' ' + start + '% ' + Math.min(100, position) + '%'
+  })
   const allocationForm = useRef<HTMLFieldSetElement>(null)
   const contingency = useRef<HTMLInputElement>(null)
   const total = useRef<HTMLInputElement>(null)
@@ -33,29 +48,47 @@ export function BudgetPanel({ id, snapshot, save, busy, readOnly = false }: { id
   const plannedRemaining = Number(budget.planned_spending) - Number(budget.confirmed_total)
 
   return <section className="workspace-topic" aria-label="Budget">
-    <div className="panel topic-panel">
-      <div className="topic-heading"><div><h2>Trip budget</h2><p>Amounts are for the whole travelling group.</p></div>
-        <span className="status-tag">{assessments[budget.assessment]}</span></div>
-      <dl className="budget-facts">
-        <div><dt>Total group budget</dt><dd>{rupees(budget.total)}</dd></div>
-        <div><dt>Planned spending ceiling</dt><dd>{rupees(budget.planned_spending)}</dd></div>
-        <div><dt>Contingency reserve</dt><dd>{rupees(budget.reserved_budget)}</dd></div>
-        <div><dt>Known cost range</dt><dd>{rupees(budget.known_low)} – {rupees(budget.known_high)}</dd></div>
-        <div><dt>Confirmed expenses</dt><dd>{rupees(budget.confirmed_total)}</dd></div>
-        <div><dt>Remaining cash</dt><dd>{rupees(budget.remaining_budget)}</dd></div>
-        <div><dt>Remaining planned allowance</dt><dd>{rupees(plannedRemaining)}</dd></div>
-      </dl>
-      {!budget.complete && <p className="budget-caveat">Some amounts are unknown. The known range covers only priced items.</p>}
-      <p className="small-note">Attraction tickets, paid activities, shopping and personal expenses are separate from this budget.</p>
+    <div className="budget-heading"><div><h2>Trip budget</h2><p>Plan and track spending for your whole group.</p></div>
+      {!readOnly && <button className="button secondary" onClick={() => setPanel('settings')}><Settings size={17} /> Budget settings</button>}
     </div>
+    <div className="budget-overview">
+      <div className="budget-totals">
+        <section className="budget-total"><h3><Wallet size={20} /> Total group budget</h3><strong>{summaryAmount(budget.total)}</strong>
+          <p><Shield size={17} /> {summaryAmount(budget.reserved_budget)} contingency reserve</p></section>
+        <section className="budget-estimate"><h3><CircleDollarSign size={18} /> Estimated trip cost</h3>
+          <strong>{budget.complete && budget.estimated_high != null
+            ? (Number(budget.known_low) === Number(budget.estimated_high) ? summaryAmount(budget.estimated_high) : summaryAmount(budget.known_low) + ' – ' + summaryAmount(budget.estimated_high))
+            : 'Full estimate unavailable'}</strong>
+          <p>{estimatedCategories} of {names.length} categories with priced costs</p>
+          {!budget.complete && estimatedCategories > 0 && <p>Known costs: {summaryAmount(budget.known_low)} – {summaryAmount(budget.known_high)}</p>}
+          {budget.complete && <p>{assessments[budget.assessment]}</p>}{!budget.complete && <p className="small-note">{assessments[budget.assessment]}</p>}
+        </section>
+      </div>
+      <section className="panel allocation-panel"><div className="allocation-chart"
+          style={{ background: ceiling > 0 ? 'conic-gradient(' + segments.join(', ') + ')' : undefined }}>
+        <div><strong>{summaryAmount(budget.planned_spending)}</strong><span>Planned ceiling</span></div></div>
+        <div className="allocation-legend"><h3>Your planned allocation</h3><ul>{names.map(name => {
+          const Icon = categoryIcons[name]
+          const percentage = ceiling > 0 ? Math.round(100 * Number(budget.allocations[name]) / ceiling) : 0
+          return <li key={name}><Icon size={17} color={colours[name]} /><span>{categories[name]}</span><strong>{summaryAmount(budget.allocations[name])}</strong><small>{percentage}%</small>
+            <span className="allocation-track"><i style={{ width: percentage + '%', background: colours[name] }} /></span></li>
+        })}</ul></div>
+      </section>
+    </div>
+    <section className="spending-strip panel">
+      <div><span>Confirmed expenses</span><strong>{summaryAmount(budget.confirmed_total)}</strong></div>
+      <div><span>Remaining cash</span><strong>{summaryAmount(budget.remaining_budget)}</strong></div>
+      <div><span>Remaining planned allowance</span><strong>{summaryAmount(String(plannedRemaining))}</strong></div>
+      {!readOnly && <button className="button primary" onClick={() => setPanel('expense')}><Plus size={19} /> Add expense</button>}
+    </section>
+    <p className="small-note">Attraction tickets, paid activities, shopping and personal expenses are separate from this budget.</p>
     <div className="category-grid">{names.map(category => <section className="panel topic-panel" key={category}>
       <h3>{categories[category]}</h3><p className="allocated">Allocation {rupees(budget.allocations[category])}</p>
       {budget.expenses.filter(item => components[item.component].category === category).map(item =>
         <div key={item.component} className="expense-line">{category === 'intercity_transport' && <p>{components[item.component].label}</p>}<ExpenseSummary expense={item} /></div>)}
     </section>)}</div>
     {!readOnly && <>
-    <div className="panel topic-panel">
-      <h2>Record an expense</h2>
+    <Overlay title="Record an expense" open={panel === 'expense'} close={() => setPanel(undefined)}>
       <p>Enter the amount paid for the entire group and expense shown. A full amount replaces that estimate.</p>
       <p className="form-key"><span className="required-mark">*</span> Required fields</p>
       <WorkspaceForm busy={busy} label="Save expense" success="Expense saved." submit={async () => {
@@ -85,8 +118,8 @@ export function BudgetPanel({ id, snapshot, save, busy, readOnly = false }: { id
           <p className="small-note full">For a deposit or other partial payment, the unpaid portion may remain unknown.</p>
         </div>
       </WorkspaceForm>
-    </div>
-    <div className="panel topic-panel">
+    </Overlay>
+    <Overlay title="Budget settings" open={panel === 'settings'} close={() => setPanel(undefined)}>
       <p className="form-key"><span className="required-mark">*</span> Required fields</p>
       <details className="topic-disclosure"><summary>Adjust spending allocations</summary>
         <p>Allocations are spending targets. The four amounts must add up to {rupees(budget.planned_spending)}.</p>
@@ -118,7 +151,7 @@ export function BudgetPanel({ id, snapshot, save, busy, readOnly = false }: { id
           <label className="field">New total for the whole group (INR)<Mark /><input ref={total} type="number" min="0.01" step="0.01" required defaultValue={budget.total} /></label>
         </WorkspaceForm>
       </details>
-    </div>
+    </Overlay>
     </>}
   </section>
 }

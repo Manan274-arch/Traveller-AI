@@ -32,7 +32,8 @@ it('shows unknown costs and uses updated versions for a partial expense and cont
   app('budget')
   expect(await screen.findByRole('heading', { name: 'Trip budget' })).toBeTruthy()
   expect(screen.getByText('Costs incomplete')).toBeTruthy()
-  expect(screen.getAllByText('Unknown').length).toBeGreaterThan(0)
+  expect(screen.getAllByText('No estimate available yet.').length).toBeGreaterThan(0)
+  fireEvent.click(screen.getByRole('button', { name: 'Add expense' }))
   fireEvent.change(screen.getByLabelText(/Amount paid/), { target: { value: '300' } })
   fireEvent.change(screen.getByLabelText(/Does this cover/), { target: { value: 'partial' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save expense' }))
@@ -41,6 +42,8 @@ it('shows unknown costs and uses updated versions for a partial expense and cont
   expect(writes[0]).toMatchObject({ url: path + '/expenses', body: { expected_version: 1, expenses: [
     { category: 'food', component: 'food', amount: '300', coverage: 'partial' },
   ] } })
+  fireEvent.click(screen.getByRole('button', { name: 'Close Record an expense' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Budget settings' }))
   fireEvent.click(screen.getByText('Change contingency'))
   fireEvent.change(screen.getByLabelText(/How much should we set aside|How much should be set aside/), { target: { value: '15' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save contingency' }))
@@ -58,6 +61,7 @@ it('submits exact allocation strings and handles a version conflict without retr
   vi.stubGlobal('fetch', fetch)
   app('budget')
   expect(await screen.findByText('Estimated within budget')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Budget settings' }))
   fireEvent.click(screen.getByText('Adjust spending allocations'))
   fireEvent.click(screen.getByRole('button', { name: 'Save allocations' }))
   expect(await screen.findByText('This itinerary has a newer version. Load it before making changes.')).toBeTruthy()

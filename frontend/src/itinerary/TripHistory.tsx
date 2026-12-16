@@ -1,15 +1,14 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { VersionSummary } from '../contracts'
-import { Loading, Notice } from '../ui'
+import { Loading, Notice, Overlay } from '../ui'
 import { workspaceError } from './workspaceData'
 import { WorkspaceForm } from './WorkspaceForm'
 
 const created = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })
-export function TripHistory({ id, current, viewed, view, restore, busy }: {
-  id: string; current: number; viewed?: number; view: (version?: number) => void; restore: (version: number) => Promise<void>; busy: boolean
+export function TripHistory({ id, current, viewed, view, restore, busy, open, close }: {
+  id: string; current: number; viewed?: number; view: (version?: number) => void; restore: (version: number) => Promise<void>; busy: boolean; open: boolean; close: () => void
 }) {
-  const [open, setOpen] = useState(false)
   const [list, setList] = useState<VersionSummary[]>([])
   const [loaded, setLoaded] = useState(false)
   const [more, setMore] = useState(false)
@@ -35,8 +34,7 @@ export function TripHistory({ id, current, viewed, view, restore, busy }: {
     } catch (failure) { setError(workspaceError(failure)) }
     finally { setLoadingMore(false) }
   }
-  return <details className="panel workspace-tool" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>Trip history</summary>
+  return <Overlay title="Trip history" drawer open={open} close={close}>
     <div className="workspace-tool-content">
       {!loaded && !error && <Loading>Loading saved versions…</Loading>}
       {error && <Notice>{error} <button className="text-button" onClick={() => setRevision(n => n + 1)}>Retry</button></Notice>}
@@ -59,5 +57,5 @@ export function TripHistory({ id, current, viewed, view, restore, busy }: {
         }}><button type="button" className="text-button" onClick={() => setChoice(undefined)}>Cancel</button></WorkspaceForm>
       </div>}
     </div>
-  </details>
+  </Overlay>
 }

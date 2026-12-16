@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import { ExternalLink } from 'lucide-react'
+import { Bus, CarFront, ExternalLink, MapPin, Plane, TrainFront } from 'lucide-react'
 import { api } from '../api'
 import type { Journey, VehicleCosts } from '../contracts'
 import { ExpenseSummary } from './BudgetPanel'
@@ -37,9 +37,12 @@ export function TransportPanel({ id, snapshot, save, busy, readOnly = false }: {
     const url = publicLink(journey?.booking_url)
     const bookings = req.existing_bookings?.filter(item => item.kind === 'intercity' && item.direction === side) ?? []
     const metres = journey?.road_route?.status === 'verified_network' ? journey.road_route.distance_m : null
-    return <section className="panel topic-panel">
-      <h2>{side === 'outbound' ? 'Journey there' : 'Journey back'}</h2>
-      <p>{from || 'Origin unknown'} → {to || 'Destination unknown'} · {modeLabel(mode)}</p>
+    const ModeIcon = mode === 'flight' ? Plane : mode === 'bus' ? Bus : mode === 'train' ? TrainFront : CarFront
+    return <section className={'panel journey-card journey-' + side}>
+      <header><ModeIcon size={23} /><h2>{side === 'outbound' ? 'Journey there' : 'Journey back'}</h2><span>{modeLabel(mode)}</span></header>
+      <div className="journey-body">
+      <div className="journey-line"><strong><MapPin size={17} />{from || 'Origin unknown'}</strong><ModeIcon size={19} /><strong>{to || 'Destination unknown'}<MapPin size={17} /></strong></div>
+      {!journey?.departs_at && !journey?.arrives_at && req.travel_dates?.precision === 'exact' && <p className="small-note">Trip {side === 'outbound' ? 'starts' : 'ends'} {plan.days[side === 'outbound' ? 0 : plan.days.length - 1]?.date ?? 'on a date to be confirmed'}. Departure and arrival times are unconfirmed.</p>}
       <p>{journey?.estimated_minutes != null ? 'Indicative duration: ' + journey.estimated_minutes + ' min' : 'Duration unknown'}</p>
       {journey?.departs_at && <p>Recorded departure {indiaTime(journey.departs_at)} (IST)</p>}
       {journey?.arrives_at && <p>Recorded arrival {indiaTime(journey.arrives_at)} (IST)</p>}
@@ -53,10 +56,12 @@ export function TransportPanel({ id, snapshot, save, busy, readOnly = false }: {
         const source = publicLink(item.source_url)
         return source && <p key={item.id} className="small-note"><a className="topic-link" href={source.href} target="_blank" rel="noopener noreferrer">{source.hostname} <ExternalLink size={12} /></a></p>
       })}
-      <p className="small-note">Unbooked durations and fares are route-level estimates. Check schedules and prices with the provider.</p>
+      {mode !== 'own_car' && <p className="small-note">Check indicative schedules and fares with the provider before travelling.</p>}
+      </div>
     </section>
   }
   return <section className="workspace-topic" aria-label="Transportation">
+    <div className="budget-heading"><div><h2>Your journeys</h2><p>Intercity travel and getting around {req.destination}.</p></div></div>
     <div className="transport-grid">{journeyCard('outbound')}{(req.transport?.return_required || journeys.some(item => item.direction === 'return')) && journeyCard('return')}</div>
     <section className="panel topic-panel"><h2>Getting around locally</h2>
       <p>{[...(vehicle?.use_locally ? ['Own car'] : []), ...plan.local_modes.map(modeLabel)].join(', ') || 'No local mode recorded'}</p>
@@ -65,8 +70,8 @@ export function TransportPanel({ id, snapshot, save, busy, readOnly = false }: {
       {!!req.existing_bookings?.some(item => item.kind === 'local_transport') &&
         <p>Saved bookings: {req.existing_bookings.filter(item => item.kind === 'local_transport').map(item => item.label).join(', ')}</p>}
       {plan.local_modes.includes('public_transport') && <p className="small-note">Driving routes on the map are road proxies. They do not confirm public transport services.</p>}
+      {!readOnly && <LocalModeChange key={snapshot.version} id={id} snapshot={snapshot} save={save} busy={busy} />}
     </section>
-    {!readOnly && <section className="panel topic-panel"><LocalModeChange key={snapshot.version} id={id} snapshot={snapshot} save={save} busy={busy} /></section>}
     {!readOnly && useCar && vehicle && <section className="panel topic-panel">
       <h2>Your driving costs</h2>
       <p>{vehicle.fuel_type ? 'Fuel type: ' + vehicle.fuel_type.replace(/^./, char => char.toUpperCase()).replace('Cng', 'CNG') : 'Fuel type not specified'}</p>

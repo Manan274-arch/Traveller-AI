@@ -75,6 +75,12 @@ Run `npm.cmd run typecheck`, `npm.cmd run lint`, `npm.cmd test` and
 `npm.cmd run build` from `frontend/`. The frontend tests mock API calls. Once an itinerary is saved, open Trip assistant to ask about the plan or request a supported change. Use the workspace controls to replace a visit or stay, change sightseeing pace, or update local transport. Trip history opens older versions read-only. Restoring one creates a new current version and preserves previous versions.
 The hero image is a resized rendition of [Hawa Mahal 2011](https://commons.wikimedia.org/wiki/File:Hawa_Mahal_2011.jpg)
 by Marcin Bia?ek, licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+The locally served [Amer Fort panorama](https://commons.wikimedia.org/wiki/File:Panorama_of_Amber_Fort.jpg)
+is by Slyronit, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+The locally served [Om Beach photo](https://commons.wikimedia.org/wiki/File:Om_beach_Gokarna.JPG)
+is by Axis of eran, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+The application uses resized copies and crops them to fit each layout.
+
 
 Generated trips open a day-by-day timeline and Leaflet map at
 `/trips/{id}/itinerary`. The map uses the saved coordinates and geometry.

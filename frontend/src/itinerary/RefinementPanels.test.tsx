@@ -13,6 +13,10 @@ function open(query = '') {
   </Routes></MemoryRouter>)
 }
 function expand(label: string) {
+  if (label === 'Trip assistant' || label === 'Trip history') {
+    fireEvent.click(screen.getByRole('button', { name: label }))
+    return
+  }
   const details = screen.getByText(label, { selector: 'summary' }).parentElement!
   details.setAttribute('open', '')
   fireEvent(details, new Event('toggle'))
@@ -90,8 +94,9 @@ it('opens a read-only snapshot and restores it as a new current version', async 
   vi.stubGlobal('fetch', fetch)
   open('?section=budget&version=1')
   await screen.findByText(/historical version 1/)
-  expect(screen.queryByText('Trip assistant')).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Save expense' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Trip assistant' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Add expense' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Budget settings' })).toBeNull()
   expand('Trip history')
   fireEvent.click(await screen.findByRole('button', { name: 'Restore version 1' }))
   expect(fetch.mock.calls.filter(([, init]) => init.method === 'POST')).toHaveLength(0)
@@ -117,6 +122,8 @@ it('keeps the original stay after an expired option and applies a confirmed repl
   vi.stubGlobal('fetch', fetch)
   open('?section=accommodation')
   fireEvent.click(await screen.findByRole('button', { name: 'Review this stay' }))
+  expect(screen.getByRole('dialog', { name: 'Switch to Garden Inn?' })).toBeTruthy()
+  expect(fetch.mock.calls.filter(([, init]) => init.method === 'POST')).toHaveLength(0)
   const confirm = () => fireEvent.click(screen.getByRole('button', { name: 'Confirm stay change' }))
   confirm()
   await screen.findByText('This stay is no longer available as an option. Find more stays and try again.')

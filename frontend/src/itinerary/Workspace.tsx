@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, BedDouble, CalendarDays, Clock3, ExternalLink, MapPin, Route, TrainFront, Users, Utensils } from 'lucide-react'
+import { ArrowLeft, BedDouble, CircleDollarSign, History, MessageCircle, Wallet, CalendarDays, Clock3, ExternalLink, MapPin, Route, TrainFront, Users, Utensils } from 'lucide-react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api, ApiError, errorMessage } from '../api'
 import type { Activity, Attraction, Evidence, ItineraryDay, ItineraryResult, RouteLeg, Turn } from '../contracts'
-import { Loading, Notice } from '../ui'
+import { Brand, Loading, Notice } from '../ui'
 import { AccommodationPanel } from './AccommodationPanel'
 import { BudgetPanel } from './BudgetPanel'
 import type { ReactNode } from 'react'
@@ -11,7 +11,7 @@ import { TripAssistant } from './TripAssistant'
 import { TripHistory } from './TripHistory'
 import { PaceChange, ReplaceAttraction } from './PlanChanges'
 import { TransportPanel } from './TransportPanel'
-import { isSaved, workspaceError, type SavedItinerary, type Save } from './workspaceData'
+import { isSaved, rupees, workspaceError, type SavedItinerary, type Save } from './workspaceData'
 import ItineraryMap from './ItineraryMap'
 import './workspace.css'
 
@@ -86,8 +86,10 @@ function ActivityRow({ activity, leg, number, selected, select, names, transit, 
   const Icon = icons[activity.kind]
   const fromHotel = leg?.origin_id.startsWith('hotel:')
   const toHotel = leg?.destination_id.startsWith('hotel:')
-  return <li className={'activity-row' + (selected ? ' current-activity' : '')}>
+  return <li className={'activity-row kind-' + activity.kind + (fromHotel || toHotel ? ' hotel-leg' : '') + (selected ? ' current-activity' : '')}>
     <span className="activity-icon" aria-hidden="true">{number ?? (fromHotel || toHotel ? <BedDouble size={17} /> : <Icon size={17} />)}</span>
+    {attraction && /^hawa mahal$/i.test(attraction.name) && <a className="visit-photo" href="https://commons.wikimedia.org/wiki/File:Hawa_Mahal_2011.jpg" aria-label="Hawa Mahal photo credit"><img src="/jaipur.jpg" alt="Hawa Mahal" loading="lazy" /></a>}
+    {attraction && /^(amer|amber) fort$/i.test(attraction.name) && <a className="visit-photo" href="https://commons.wikimedia.org/wiki/File:Panorama_of_Amber_Fort.jpg" aria-label="Amer Fort photo credit"><img src="/amber-fort.jpg" alt="Amer Fort" loading="lazy" /></a>}
     <div className="activity-copy">
       <p className="activity-time">{time(activity.start_minute)}–{time(activity.end_minute)}</p>
       {attraction ? <button type="button" aria-pressed={selected} className="activity-select" onClick={() => select(attraction.id)}>{activity.title}</button>
@@ -98,14 +100,14 @@ function ActivityRow({ activity, leg, number, selected, select, names, transit, 
         attraction.opens_minute !== null ? 'Opens ' + time(attraction.opens_minute) : '',
         attraction.closes_minute !== null ? 'Closes ' + time(attraction.closes_minute) : '',
       ].filter(Boolean).join(' · ')}</p>}
-      {leg && <Leg leg={leg} names={names} transit={transit} />}
+      {leg && <><Leg leg={leg} names={names} transit={transit} /><p>{activity.end_minute - activity.start_minute} min scheduled, including time for delays</p></>}
       {attraction && <Sources entries={evidence.filter(item => attraction.evidence_ids.includes(item.id))} />}
       {attraction && replace?.(attraction)}
     </div>
   </li>
 }
 
-const sections = { itinerary: 'Itinerary', budget: 'Budget', accommodation: 'Accommodation', transport: 'Transport' } as const
+const sections = { itinerary: [MapPin, 'Itinerary'], budget: [CircleDollarSign, 'Budget'], accommodation: [BedDouble, 'Accommodation'], transport: [TrainFront, 'Transport'] } as const
 
 function ItineraryView({ result, id, save, busy, reload, stale, current, viewed, view, restore, send, feedback }: {
   result: SavedItinerary; id: string; save: Save; busy: boolean; reload: () => void; stale: boolean
@@ -116,6 +118,7 @@ function ItineraryView({ result, id, save, busy, reload, stale, current, viewed,
   const [query, setQuery] = useSearchParams()
   const requested = query.get('section')
   const section = Object.keys(sections).includes(requested ?? '') ? requested as keyof typeof sections : 'itinerary'
+  const [tool, setTool] = useState<'assistant' | 'history'>()
   const [dayIndex, setDayIndex] = useState(0)
   const [selected, setSelected] = useState<string | null>(null)
   const readOnly = viewed !== undefined && viewed !== current
@@ -137,35 +140,42 @@ function ItineraryView({ result, id, save, busy, reload, stale, current, viewed,
     : dates?.precision === 'month' ? new Intl.DateTimeFormat('en-IN', {month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(dates.year, dates.month - 1, 1))
     : dates?.precision === 'window' ? 'Start between ' + dateLabel(dates.earliest_start) + ' and ' + dateLabel(dates.latest_start) : 'Dates not fixed'
 
-  return <main className="shell discovery itinerary-workspace">
-    <Link to="/#trips" className="back"><ArrowLeft size={16} /> My trips</Link>
-    <header className="itinerary-title"><p className="eyebrow"><MapPin size={15} /> YOUR TRIP</p>
+  return <div className="workspace-frame">
+    <header className="workspace-rail">
+      <Brand />
+      <nav className="workspace-sections" aria-label="Workspace sections">
+        <Link to="/#trips" aria-label="My trips" title="My trips"><ArrowLeft size={19} /><span>My trips</span></Link>
+        {Object.entries(sections).map(([key, [Icon, title]]) => <button type="button" key={key} aria-label={title} title={title}
+          aria-current={section === key ? 'page' : undefined} onClick={() => setQuery(old => {
+            const next = new URLSearchParams(old)
+            if (key === 'itinerary') next.delete('section')
+            else next.set('section', key)
+            return next
+          })}><Icon size={19} /><span>{title}</span></button>)}
+        <button type="button" aria-haspopup="dialog" aria-label="Trip history" title="Trip history" onClick={() => setTool('history')}><History size={19} /><span>Trip history</span></button>
+        {!readOnly && <button type="button" aria-haspopup="dialog" aria-label="Trip assistant" title="Trip assistant" onClick={() => setTool('assistant')}><MessageCircle size={19} /><span>Trip assistant</span></button>}
+      </nav>
+    </header>
+    <main className="itinerary-workspace workspace-main">
+    <header className={'itinerary-title destination-header' + (/^jaipur(?:,|$)/i.test(req.destination ?? '') ? ' jaipur-art' : /^gokarna(?:,|$)/i.test(req.destination ?? '') ? ' gokarna-art' : '')}>
+      <p className="eyebrow"><MapPin size={15} /> YOUR TRIP</p>
       <h1>{req.destination}</h1>
       <div className="itinerary-facts">
         {req.origin && <span><TrainFront size={16} /> From {req.origin}</span>}
         <span><CalendarDays size={16} /> {dateRange} · {req.duration_days} days</span>
         <span><Users size={16} /> {req.travellers} {req.travellers === 1 ? 'traveller' : 'travellers'}</span>
+        {data.budget.total && <span><Wallet size={16} /> {rupees(data.budget.total)} group budget</span>}
+        <span className="version-chip">Version {result.version}</span>
       </div>
-      <p className="snapshot-state">Version {result.version} · {result.status === 'budget_incomplete' ? 'Generated with incomplete budget' : 'Generated itinerary'}</p>
     </header>
-    <nav className="workspace-sections" aria-label="Workspace sections">
-      {Object.entries(sections).map(([key, title]) => <button type="button" key={key}
-        aria-current={section === key ? 'page' : undefined} onClick={() => setQuery(old => {
-          const next = new URLSearchParams(old)
-          if (key === 'itinerary') next.delete('section')
-          else next.set('section', key)
-          return next
-        })}>{title}</button>)}
-    </nav>
     {stale && <Notice>The saved itinerary has changed. <button className="text-button" onClick={reload}>Load latest version</button></Notice>}
     {readOnly && <div className="missing" role="status">You are viewing historical version {viewed}. This version is read-only.{' '}
       <button className="text-button" onClick={() => view()}>Return to current itinerary</button>
     </div>}
     {feedback && !readOnly && <p className="success-feedback" role="status">{feedback}</p>}
-    <div className="workspace-tools">
-      <TripHistory id={id} current={current} viewed={viewed} view={view} restore={restore} busy={busy} />
-      {!readOnly && <TripAssistant id={id} busy={busy} send={send} />}
-    </div>
+    <TripHistory id={id} current={current} viewed={viewed} view={version => { view(version); setTool(undefined) }}
+      restore={async version => { await restore(version); setTool(undefined) }} busy={busy} open={tool === 'history'} close={() => setTool(undefined)} />
+    {!readOnly && <TripAssistant id={id} busy={busy} send={send} open={tool === 'assistant'} close={() => setTool(undefined)} />}
     <div hidden={section !== 'accommodation'}>
       <AccommodationPanel id={id} snapshot={result} save={save} readOnly={readOnly} editing={busy} />
     </div>
@@ -176,7 +186,7 @@ function ItineraryView({ result, id, save, busy, reload, stale, current, viewed,
     {!readOnly && <div className="itinerary-pace"><PaceChange key={result.version} id={id} snapshot={result} save={save} busy={busy} /></div>}
     {data.days.length > 0 && <nav className="day-picker" aria-label="Choose itinerary day">{data.days.map((item, index) =>
       <button type="button" className="day-choice" aria-pressed={item.number === day?.number} key={item.number} onClick={() => { setDayIndex(index); setSelected(null) }}>
-        <strong>Day {item.number}</strong><span>{dayKind(item)}</span>
+        <strong>Day {item.number}</strong><span>{item.date ? dateLabel(item.date) : dayKind(item)}</span>
       </button>)}</nav>}
     {day ? <div className="itinerary-layout">
       <Timeline day={day} names={names} evidence={data.evidence} selected={selected} select={setSelected} transit={data.local_modes.includes('public_transport')}
@@ -196,7 +206,8 @@ function ItineraryView({ result, id, save, busy, reload, stale, current, viewed,
       {!data.evidence.length && <p>No source references were saved for this itinerary.</p>}
     </section>
     </>}
-  </main>
+    </main>
+  </div>
 }
 
 export function Workspace() {

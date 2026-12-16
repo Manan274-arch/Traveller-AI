@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api'
 import type { Message, Turn } from '../contracts'
-import { Loading, Notice } from '../ui'
+import { Loading, Notice, Overlay } from '../ui'
 import { workspaceError } from './workspaceData'
 import { Mark } from './WorkspaceForm'
 
@@ -14,8 +14,7 @@ function clarification(turn: Turn) {
   return ''
 }
 
-export function TripAssistant({ id, send, busy }: { id: string; send: (text: string) => Promise<Turn>; busy: boolean }) {
-  const [open, setOpen] = useState(false)
+export function TripAssistant({ id, send, busy, open, close }: { id: string; send: (text: string) => Promise<Turn>; busy: boolean; open: boolean; close: () => void }) {
   const [loaded, setLoaded] = useState(false)
   const [messages, setMessages] = useState<Pick<Message, 'id' | 'role' | 'text'>[]>([])
   const [text, setText] = useState('')
@@ -69,8 +68,7 @@ export function TripAssistant({ id, send, busy }: { id: string; send: (text: str
     finally { lock.current = false; setSending(false) }
   }
 
-  return <details className="panel workspace-tool" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>Trip assistant</summary>
+  return <Overlay title="Trip assistant" drawer open={open} close={close}>
     <div className="workspace-tool-content">
       <p className="small-note">Ask about your stay, itinerary or budget, or request a change such as replacing a visit with an existing alternative.</p>
       {!loaded && !historyError && <Loading>Loading conversation…</Loading>}
@@ -90,5 +88,5 @@ export function TripAssistant({ id, send, busy }: { id: string; send: (text: str
         <button className="button primary" disabled={!loaded || busy || sending || !text.trim()}>{sending ? 'Sending…' : 'Send message'}</button>
       </form>
     </div>
-  </details>
+  </Overlay>
 }
