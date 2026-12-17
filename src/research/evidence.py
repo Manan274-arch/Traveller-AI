@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from urllib.parse import unquote, urlsplit
@@ -23,6 +23,8 @@ class ResearchKind(StrEnum):
     RETURN = "return"
     LOCAL = "local"
     FOOD = "food"
+    FUEL = "fuel"
+    TOLLS = "tolls"
     WEATHER = "weather"
     GEO = "geo"
 
@@ -39,6 +41,8 @@ class ClaimType(StrEnum):
     INTERCITY_PRICE = "intercity_price"
     LOCAL_PRICE = "local_price"
     FOOD_PRICE = "food_price"
+    FUEL_PRICE = "fuel_price"
+    TOLL_PRICE = "toll_price"
     SERVICE = "service"
 
 
@@ -52,16 +56,22 @@ ALLOWED_CLAIMS = {
     ResearchKind.RETURN: {ClaimType.SERVICE, ClaimType.BOOKING, ClaimType.INTERCITY_PRICE},
     ResearchKind.LOCAL: {ClaimType.LOCAL_PRICE},
     ResearchKind.FOOD: {ClaimType.FOOD_PRICE},
+    ResearchKind.FUEL: {ClaimType.FUEL_PRICE},
+    ResearchKind.TOLLS: {ClaimType.TOLL_PRICE},
 }
 PRICE_UNITS = {
     ClaimType.ACCOMMODATION_PRICE: "per_room_night",
     ClaimType.INTERCITY_PRICE: "per_traveller_direction",
     ClaimType.LOCAL_PRICE: "per_traveller_day",
     ClaimType.FOOD_PRICE: "per_traveller_day",
+    ClaimType.FUEL_PRICE: "per_litre",
+    ClaimType.TOLL_PRICE: "per_vehicle_direction",
 }
 PRICE = re.compile(r"(?:\u20b9|\bINR|\bRs\.?)\s*([\d,]+(?:\.\d+)?)(?:\s*(?:to|[-\u2013\u2014]|and(?=\s+(?:\u20b9|INR|Rs\.?)))\s*(?:\u20b9|INR|Rs\.?)?\s*([\d,]+(?:\.\d+)?))?", re.I)
 EXCLUDED_COST = re.compile(r"attraction|entry fee|admission|paid activit|shopping|miscellaneous|souvenir|restaurant menu", re.I)
 PRICE_BASIS = {
+    ClaimType.FUEL_PRICE: (r"petrol|diesel", r"per lit(?:re|er)|/l\b"),
+    ClaimType.TOLL_PRICE: (r"tolls?", r"per (?:car|vehicle)", r"one.way|single journey"),
     ClaimType.ACCOMMODATION_PRICE: (r"budget|mid.range|category", r"per (?:room per )?night|nightly|a night", r"room"),
     ClaimType.INTERCITY_PRICE: (r"fare|ticket",),
     ClaimType.LOCAL_PRICE: (r"transport|metro|local bus|rickshaw", r"per person per day|per day per person"),
@@ -144,6 +154,21 @@ class Applicability(BaseModel):
     origin: str | None = None
     mode: str | None = None
     condition: str
+    price_scope: str | None = None
+    spending_style: str | None = None
+    service_class: str | None = None
+    occupancy: int | None = None
+    valid_from: date | None = None
+    valid_to: date | None = None
+    taxes_included: bool | None = None
+    booking_fees_included: bool | None = None
+    breakfast_included: bool | None = None
+    local_mode: str | None = None
+    meal: str | None = None
+    dietary: list[str] = Field(default_factory=list)
+    fuel_type: str | None = None
+    toll_scope: str | None = None
+    direction: str | None = None
 
 
 class PackageConditions(BaseModel):
@@ -213,6 +238,20 @@ class PassageChoice(BaseModel):
     span: str | None
 
 
+class PriceObservation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: str
+    row: str
+    low: float
+    high: float
+    unit: str
+
+
+class PriceObservations(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    observations: list[PriceObservation]
+
+
 class PassageChoices(BaseModel):
     model_config = ConfigDict(extra="forbid")
     claims: list[PassageChoice]
@@ -225,6 +264,7 @@ class Passage:
     start: int
     end: int
     heading: str
+    context_complete: bool = True
 
     @property
     def text(self) -> str:
@@ -263,9 +303,17 @@ def source_passages(document: PublicDocument) -> list[Passage]:
             context = heading
             if route_sentence and re.match(r"\s*(?:tickets? (?:cost|range)|fares? (?:cost|range))\b", text, re.I):
                 context = compact(f"{heading} {route_sentence}")
-            if 3 <= len(compact(text)) <= 400:
-                passages.append(Passage(key_for(snapshot, start, end)[:16], document, start, end, context))
-            for amount in PRICE.finditer(text):
+            if len(compact(text)) >= 3:
+                if len(text) <= 1000:
+                    passages.append(Passage(key_for(snapshot, start, end)[:16], document, start, end, context))
+                else:
+                    for left in range(0, len(text), 320):
+                        right = min(len(text), left + 400)
+                        passages.append(Passage(key_for(snapshot, start + left, start + right)[:16],
+                                                document, start + left, start + right, context, context_complete=False))
+                        if right == len(text):
+                            break
+            for amount in PRICE.finditer(text) if len(text) <= 400 else ():
                 unit = DAILY_UNIT.match(text, amount.end())
                 if unit:
                     attachment = re.match(r"\s+(?:including|includes?|with)\b[^.;|]{0,100}", text[unit.end():], re.I)
@@ -324,7 +372,19 @@ def ground_claim(proposal: ClaimProposal, document: PublicDocument, *, kind: Res
 
 
 class Rejection(StrEnum):
+    GENERAL_SUBJECT_NOT_SUPPORTED = "general_subject_not_supported"
+    PRICE_SUBJECT_NOT_SUPPORTED = "price_subject_not_supported"
+    AMBIGUOUS_PRICE_ASSOCIATION = "ambiguous_price_association"
+    CONTEXT_ANCHOR_NOT_FOUND = "context_anchor_not_found"
     UNKNOWN_REFERENCE = "unknown_reference"
+    VALUE_NOT_SUPPORTED = "value_not_supported"
+    UNIT_NOT_SUPPORTED = "unit_not_supported"
+    DATE_APPLICABILITY_UNCERTAIN = "date_applicability_uncertain"
+    MISSING_CALCULATION_QUANTITY = "missing_calculation_quantity"
+    OPTIONAL_CONDITION_UNKNOWN = "optional_condition_unknown"
+    CONTRADICTORY_EVIDENCE = "contradictory_evidence"
+    INTERNAL_VALIDATION_FAILED = "internal_validation_failed"
+    SERVICE_CLASS_MISMATCH = "service_class_mismatch"
     PROPOSAL_LIMIT = "proposal_limit"
     SOURCE_MISMATCH = "source_mismatch"
     CLAIM_OUT_OF_SCOPE = "claim_out_of_scope"
@@ -338,11 +398,90 @@ class Rejection(StrEnum):
     PRICE_SCOPE_AMBIGUOUS = "price_scope_ambiguous"
     PRICE_BASIS_MISSING = "price_basis_missing"
     INVALID_PRICE_RANGE = "invalid_price_range"
+    IMPLAUSIBLE_PRICE = "implausible_price"
+    APPLICABILITY_UNVERIFIED = "applicability_unverified"
     INCIDENTAL_PRICE = "incidental_price"
     AUTHORITY_REQUIRED = "authority_required"
     ROOM_NOT_SUPPORTED = "room_not_supported"
     BOOKING_LINK_NOT_SUPPORTED = "booking_link_not_supported"
     PROVIDER_CLAIM_NOT_SUPPORTED = "provider_claim_not_supported"
+
+
+# Explicit labels only. Broader interpretations remain ineligible for calculation.
+SERVICE_CLASSES = r"ac chair car|executive chair car|ac semi-sleeper|non-ac sleeper|ac sleeper|sleeper|economy|business class|first class|3ac|2ac"
+FOOD_STYLES = r"budget|mid[- ]range|premium"
+DATE_LABEL = (r"(?:\d{4}-\d{2}-\d{2}|\d{1,2} "
+              r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+              r"Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?) \d{4})")
+TARIFF_PERIOD = re.compile(rf"({DATE_LABEL})\s+to\s+({DATE_LABEL})", re.I)
+
+
+def source_date(label: str) -> date:
+    if "-" in label:
+        return date.fromisoformat(label)
+    day, month, year = label.split()
+    return datetime.strptime(f"{day} {month[:3].title()} {year}", "%d %b %Y").date()
+
+
+def price_metadata(claim, quote):
+    style = re.search(rf"\b({FOOD_STYLES})\s+(?:food|meals?|dining|eating|travell?ers?)\b", quote, re.I)
+    service = re.search(rf"\b({SERVICE_CLASSES})\b", quote, re.I)
+    dates = TARIFF_PERIOD.search(quote)
+    period = {}
+    if claim == ClaimType.FUEL_PRICE and not dates:
+        snapshot = re.search(rf"(?:as of|effective) ({DATE_LABEL})", quote, re.I)
+        if snapshot:
+            try:
+                effective = source_date(snapshot[1])
+                period = {"valid_from": effective, "valid_to": effective + timedelta(days=45)}
+            except ValueError:
+                pass
+    if dates:
+        try:
+            start, end = map(source_date, dates.groups())
+            if start <= end:
+                period = {"valid_from": start, "valid_to": end}
+        except ValueError:
+            pass
+    result = dict(period)
+    if claim == ClaimType.FOOD_PRICE and style:
+        result["spending_style"] = style[1].lower().replace(" ", "-")
+    if claim == ClaimType.FOOD_PRICE:
+        meals = set(re.findall(r"\b(?:breakfast|lunch|dinner|snack|beverage)\b", quote, re.I))
+        dietary = set(re.findall(r"\b(?:vegetarian|vegan|jain|halal)\b", quote, re.I))
+        if dietary:
+            result["dietary"] = sorted({value.lower() for value in dietary})
+        if len(meals) == 1:
+            result["meal"] = next(iter(meals)).lower()
+    if claim == ClaimType.FUEL_PRICE:
+        fuels = set(re.findall(r"\b(?:petrol|diesel)\b", quote, re.I))
+        if len(fuels) == 1:
+            result["fuel_type"] = next(iter(fuels)).lower()
+    if claim == ClaimType.TOLL_PRICE and re.search(r"route total|total tolls?|all tolls?", quote, re.I):
+        result["toll_scope"] = "round_trip_route" if re.search(r"round.trip", quote, re.I) else "one_way_route"
+    if claim == ClaimType.INTERCITY_PRICE:
+        group = re.search(r"per group of (\d{1,2})", quote, re.I)
+        if group:
+            result["occupancy"] = int(group[1])
+    if claim == ClaimType.INTERCITY_PRICE and service:
+        result["service_class"] = service[0].lower()
+    if claim == ClaimType.ACCOMMODATION_PRICE:
+        if re.search(r"double occupancy|two guests", quote, re.I):
+            result["occupancy"] = 2
+    if claim == ClaimType.LOCAL_PRICE:
+        local = re.search(r"\b(metro|bus|rickshaw|taxi|cab|scooter)\b", quote, re.I)
+        if local:
+            result["local_mode"] = local[0].lower()
+    for key, included, excluded in (
+        ("taxes_included", r"(?:including|includes) (?:all )?(?:gst|tax(?:es)?)", r"(?:gst|tax(?:es)?) (?:extra|excluded)"),
+        ("booking_fees_included", r"(?:including|includes) booking fees?", r"booking fees? (?:extra|excluded)"),
+        ("breakfast_included", r"(?:including|includes) breakfast", r"breakfast (?:extra|excluded)"),
+    ):
+        if re.search(excluded, quote, re.I):
+            result[key] = False
+        elif re.search(included, quote, re.I):
+            result[key] = True
+    return result
 
 
 def assess_claim(proposal: ClaimProposal, document: PublicDocument, *, kind: ResearchKind,
@@ -364,19 +503,31 @@ def assess_claim(proposal: ClaimProposal, document: PublicDocument, *, kind: Res
     # A scoped title cannot override a different city explicitly attached to
     # the supported fact.
     other_city = re.search(
-        r"(?i:\b(?:food|meals|transport|room|hotel)\s+(?:in|for)\s+)([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)",
+        r"(?i:\b(?:food|meals|transport|room|hotel|petrol|diesel)\s+(?:in|for)\s+)([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)",
         f"{heading} {quote}",
     )
     if other_city and not mentions(destination, other_city[1]):
         return Rejection.DESTINATION_NOT_SUPPORTED
+    price_scope = "category"
     category = (LODGING_CATEGORY.search(quote) or NIGHTLY_CATEGORY.search(quote)
                 or LODGING_CATEGORY.search(f"{heading}: {quote}")
                 if claim == ClaimType.ACCOMMODATION_PRICE else None)
     if claim == ClaimType.ACCOMMODATION_PRICE:
-        if not category or re.search(r"\b(?:hotel|room)\s+(?:at|in the)\b", quote, re.I):
+        named_property = bool(name and mentions(name, document.title) and mentions(name, quote)
+                              and normalized(name) != normalized(destination)
+                              and source.source_type in {SourceType.OFFICIAL, SourceType.OPERATOR, SourceType.LISTING})
+        package_rate = re.search(r"\b(?:accommodation|hotel) package\b", quote, re.I)
+        if re.search(r"\bpackage\b", quote, re.I):
+            if not package_rate or not re.search(r"\bper package\b", quote, re.I):
+                return Rejection.PRICE_SCOPE_AMBIGUOUS
+            price_scope, name = "package", (name if named_property else f"{destination} accommodation package")
+        elif named_property:
+            price_scope = "property"
+        elif not category or re.search(r"\b(?:hotel|room)\s+(?:at|in the)\b", quote, re.I):
             return Rejection.PRICE_SCOPE_AMBIGUOUS
-        name = f"{category['category'].lower().replace(' ', '-')} accommodation"
-    elif claim in {ClaimType.FOOD_PRICE, ClaimType.LOCAL_PRICE} or origin:
+        else:
+            name = f"{category['category'].lower().replace(' ', '-')} accommodation"
+    elif claim in {ClaimType.FOOD_PRICE, ClaimType.LOCAL_PRICE, ClaimType.FUEL_PRICE} or origin:
         name = f"{origin} to {destination}" if origin else destination
     else:
         property_page = (kind == ResearchKind.ACCOMMODATION and mentions(name, document.title)
@@ -397,10 +548,15 @@ def assess_claim(proposal: ClaimProposal, document: PublicDocument, *, kind: Res
         direction = r"(?<!\w)(?:new\s+)?" + re.escape(origin) + r"\W+to\W+(?:new\s+)?" + re.escape(destination) + r"(?!\w)"
         reverse = r"(?<!\w)(?:new\s+)?" + re.escape(destination) + r"\W+to\W+(?:new\s+)?" + re.escape(origin) + r"(?!\w)"
         route_context = f"{heading} {quote}"
+        if claim in {ClaimType.INTERCITY_PRICE, ClaimType.TOLL_PRICE} and not re.search(direction, route_context, re.I):
+            explicit_route = re.search(r"\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+to\s+[A-Z][a-z]+", route_context)
+            if explicit_route:
+                return Rejection.ROUTE_NOT_SUPPORTED
+            route_context = f"{document.title} {route_context}"
         if not re.search(direction, route_context, re.I) or re.search(reverse, route_context, re.I):
             return Rejection.ROUTE_NOT_SUPPORTED
-        if mode and not (re.search(r"\b(?:taxi|cab)\b", route_context, re.I) if mode == "hired_taxi"
-                         else mentions(mode.replace("_", " "), route_context)):
+        mode_aliases = {"hired_taxi": r"taxi|cab", "own_car": r"car|vehicle", "train": r"train|rail|railway"}
+        if mode and not re.search(rf"\b(?:{mode_aliases.get(mode, re.escape(mode))})\b", route_context, re.I):
             return Rejection.MODE_NOT_SUPPORTED
     low = high = None
     link = None
@@ -418,6 +574,8 @@ def assess_claim(proposal: ClaimProposal, document: PublicDocument, *, kind: Res
                 basis = (r"budget|mid.range|premium",)
             elif not re.search(r"\b(?:room|rooms)\b", quote, re.I):
                 unit = "per_night"
+        if claim == ClaimType.ACCOMMODATION_PRICE and price_scope == "package":
+            unit, basis = "per_accommodation_package", (r"per package",)
         if claim in {ClaimType.FOOD_PRICE, ClaimType.LOCAL_PRICE}:
             daily = bool(DAILY_UNIT.search(quote) or (
                 claim == ClaimType.LOCAL_PRICE and quote.lstrip().startswith("|")
@@ -425,7 +583,8 @@ def assess_claim(proposal: ClaimProposal, document: PublicDocument, *, kind: Res
                 and re.search(r"\|\s*(?:cost|budget|amount) per person\s*\|", heading, re.I)
             ))
             if claim == ClaimType.FOOD_PRICE and not daily:
-                unit = ("per_meal" if re.search(r"per meal|a meal", quote, re.I)
+                unit = ("per_meal_package" if re.search(r"per meal package", quote, re.I)
+                        else "per_meal" if re.search(r"per meal|a meal", quote, re.I)
                         else "per_group_day" if re.search(r"per group per day|per day per group", quote, re.I)
                         else None)
                 basis = (r"food|meals?|dhaba|thali",)
@@ -449,33 +608,60 @@ def assess_claim(proposal: ClaimProposal, document: PublicDocument, *, kind: Res
                     unit = "per_vehicle_day"
                 elif re.search(r"per group per day|per day per group", quote, re.I):
                     unit = "per_group_day"
-                elif re.search(r"per (?:ride|journey|trip)|single (?:ride|journey)|ticket fare", quote, re.I):
+                elif re.search(r"per (?:vehicle|car|cab)(?: per)? (?:ride|journey|trip)", quote, re.I):
+                    unit = "per_vehicle_ride"
+                elif re.search(r"per (?:person|passenger)(?: per)? (?:ride|journey)|per (?:ride|journey|trip)"
+                               r"|single (?:ride|journey)", quote, re.I) or (
+                    re.search(r"ticket fare", quote, re.I) and not re.search(r"pass|return|round.trip", quote, re.I)
+                ):
                     unit = "per_ride"
+                elif re.search(r"per (?:vehicle|car|cab)\b", quote, re.I):
+                    unit = "per_vehicle_ride"
+                elif re.search(r"per (?:person|passenger)\b", quote, re.I):
+                    unit = "per_person_fare"
                 else:
                     unit = None
                 basis = (r"transport|metro|bus|rickshaw|taxi|cab|sedan|fare",)
             if unit is None:
                 return Rejection.PRICE_BASIS_MISSING
+        if claim == ClaimType.TOLL_PRICE and re.search(r"round.trip", quote, re.I):
+            unit = "per_vehicle_round_trip"
+            basis = (r"tolls?", r"per (?:car|vehicle)", r"round.trip")
         if claim == ClaimType.INTERCITY_PRICE and mode == "hired_taxi":
             unit = "per_vehicle_direction"
             basis = (r"fare|price", r"per (?:vehicle|cab|taxi)", r"one.way|each way")
         elif claim == ClaimType.INTERCITY_PRICE:
             other_modes = {"flight", "bus", "taxi", "train"} - {mode}
-            if (re.search(r"\b(?:round.trip|return fare|group|(?:per|for(?: a)?) (?:family|vehicle|couple)|onwards?)\b",
+            if (re.search(r"\b(?:round.trip|return fare|(?:per|for(?: a)?) (?:family|vehicle|couple)|onwards?)\b",
                           quote, re.I)
                     or any(mentions(other, quote) for other in other_modes)):
                 return Rejection.PRICE_SCOPE_AMBIGUOUS
-            if not re.search(r"\bper (?:person|adult|travell?er)\b", quote, re.I):
+            if re.search(r"per group of \d{1,2}\b", quote, re.I):
+                unit = "per_group_direction"
+            elif re.search(r"\bgroup\b", quote, re.I):
+                return Rejection.PRICE_SCOPE_AMBIGUOUS
+            elif not re.search(r"\bper (?:person|adult|travell?er|passenger)\b", quote, re.I):
                 if not re.search(r"\btickets? (?:costs?|rang\w+)|\btickets? (?:ranging )?between|\bper ticket\b", quote, re.I):
                     return Rejection.PRICE_BASIS_MISSING
                 unit = "per_ticket_direction"
         amounts = list(PRICE.finditer(quote))
-        if len(amounts) != 1 or (not amounts[0][2] and re.search(r"\bfrom\b|\bstarting\b|\bonwards?\b", quote, re.I)):
+        if len(amounts) != 1 or (not amounts[0][2] and re.search(r"\bfrom\s*(?:\u20b9|INR|Rs)|\bstarting\b|\bonwards?\b", quote, re.I)):
             return Rejection.PRICE_RANGE_REQUIRED
         remainder = PRICE.sub("", quote)
         if claim == ClaimType.INTERCITY_PRICE:
             remainder = re.sub(r"\band the journey takes \d+\s*(?:hours?|hrs?|h|minutes?|mins?|m)\.?$", "",
                                remainder, flags=re.I)
+        metadata = price_metadata(claim, f"{heading} {quote}")
+        if claim == ClaimType.ACCOMMODATION_PRICE:
+            metadata["price_scope"] = price_scope
+        if metadata.get("valid_from"):
+            remainder = re.sub(DATE_LABEL, "", remainder, flags=re.I)
+        if unit == "per_group_direction":
+            remainder = re.sub(r"per group of \d{1,2}\b", "", remainder, flags=re.I)
+        if claim == ClaimType.LOCAL_PRICE and unit in {"per_vehicle_ride", "per_vehicle_day", "per_kilometre"}:
+            capacity = re.search(r"\b(\d{1,2})\s*(?:seats?|passengers?)\b", quote, re.I)
+            if capacity:
+                package = PackageConditions(capacity=int(capacity[1]))
         if package:
             remainder = re.sub(r"\d+\s*(?:hours?|hrs?|h|km|seats?|passengers?)\b", "", remainder, flags=re.I)
         if (EXCLUDED_COST.search(quote) or re.search(r"\[\.\.\.\]|\|\||;|[.!?]\s+\S", quote)
@@ -498,7 +684,17 @@ def assess_claim(proposal: ClaimProposal, document: PublicDocument, *, kind: Res
             return Rejection.PRICE_BASIS_MISSING
         first, last = amounts[0].groups()
         low, high = Decimal(first.replace(",", "")), Decimal((last or first).replace(",", ""))
-        if not 0 < low <= high:
+        if re.search(r"[-\u2212]\s*(?:\u20b9|INR|Rs\.?)\s*\d", quote, re.I) or not 0 < low <= high:
+            return Rejection.INVALID_PRICE_RANGE
+        # Broad review thresholds, not price estimates or caps applied to ordinary fares.
+        if (claim == ClaimType.FUEL_PRICE and (low < 20 or high > 500)) or high > low * 20:
+            return Rejection.IMPLAUSIBLE_PRICE
+        if claim == ClaimType.FUEL_PRICE and (
+            not metadata.get("valid_from") or not metadata["valid_from"] <= source.retrieved_at.date() <= metadata["valid_to"]
+            or source.retrieved_at.date() - metadata["valid_from"] > timedelta(days=45)
+        ):
+            return Rejection.APPLICABILITY_UNVERIFIED
+        if not low.is_finite() or not high.is_finite():
             return Rejection.INVALID_PRICE_RANGE
     elif PRICE.search(quote) or re.search(r"\$\s*\d|\d\s*(?:rupees|INR)\b", quote, re.I):
         return Rejection.INCIDENTAL_PRICE
@@ -553,7 +749,8 @@ def assess_claim(proposal: ClaimProposal, document: PublicDocument, *, kind: Res
     entity = Entity(id=key_for(kind, normalized(destination), normalized(name)), name=name,
                     destination=destination, kind=kind)
     condition = compact(f"{heading} {quote}") if heading else quote
-    scope = Applicability(destination=destination, origin=origin, mode=mode, condition=condition)
+    scope = Applicability(destination=destination, origin=origin, mode=mode, condition=condition,
+                          **(metadata if unit else {}))
     expiry = source.retrieved_at + timedelta(
         days=2 if unit or claim == ClaimType.BOOKING else 7 if claim in {ClaimType.HOURS, ClaimType.RESTRICTION} else 30
     )
@@ -562,7 +759,8 @@ def assess_claim(proposal: ClaimProposal, document: PublicDocument, *, kind: Res
         entity_id=entity.id, claim=claim, status=EvidenceStatus.ESTIMATED if unit else EvidenceStatus.SOURCE_SUPPORTED,
         span=quote, applicability=scope, low=low, high=high, unit=unit, currency="INR" if unit else None,
         expires_at=expiry, booking_link_type=link,
-        package=package, calculation_ready=bool(unit), transit=transit, visit=visit,
+        package=package, calculation_ready=(bool(unit) and price_scope == "category"
+                           and claim not in {ClaimType.FUEL_PRICE, ClaimType.TOLL_PRICE}), transit=transit, visit=visit,
     )
 
 

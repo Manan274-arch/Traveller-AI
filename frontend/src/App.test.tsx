@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import { App } from './App'
 import type { Requirements, Trip } from './contracts'
-import { requirementsPatch } from './RequirementsEditor'
+import { journeyReviewErrors, requirementsPatch } from './RequirementsEditor'
 
 const tripId = 'trip-1'
 const path = '/api/v1/trips/' + tripId
@@ -15,7 +15,7 @@ const requirements: Requirements = {
 }
 const ready: Requirements = {
   ...requirements, origin: 'Delhi', duration_days: 4, travellers: 2, budget: { amount: '25000', currency: 'INR', reserve_rate: null },
-  travel_dates: { precision: 'exact', start_date: '2027-02-10' }, transport: { return_required: true, intercity: null, local_modes: null, vehicle: null },
+  travel_dates: { precision: 'exact', start_date: '2027-02-10' }, transport: { return_required: true, intercity: { outbound: { mode: 'train', strength: 'preferred' }, return: null }, local_modes: null, vehicle: null },
   existing_bookings: [],
 }
 const draft = (req = requirements): Trip => ({ id: tripId, created_at: '', updated_at: '', status: 'draft', requirements: req })
@@ -62,6 +62,7 @@ describe('landing and discovery', () => {
     show('/')
     expect(screen.getByRole('heading', {name: 'Your next adventure starts here.'})).toBeTruthy()
     expect(await screen.findByRole('link', { name: /Jaipur.*Resume planning/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'New trip' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Start conversation' }))
     fireEvent.click(screen.getByRole('button', { name: 'Jaipur by train' }))
     const input = screen.getByRole('textbox', { name: /What kind of trip/ })
@@ -174,7 +175,7 @@ it('keeps unchanged requirements and sends all fields of a changed date variant'
     .toEqual({ travel_dates: { precision: 'month', year: 2027, month: 3 } })
 })
 
-it('uses the existing run candidate index and returns to draft without generating again', async () => {
+it('chooses the existing location candidate, confirms, and automatically starts one successor run', async () => {
   localStorage.setItem('traveller-active-run:' + tripId, 'r1')
   fetchMock.mockImplementation((url, init) => {
     if (url.includes('/messages?')) return answer([])
@@ -185,16 +186,23 @@ it('uses the existing run candidate index and returns to draft without generatin
         { city: 'Jaipur', region: 'Odisha', county: null },
       ] } } })
     if (init.method === 'POST' && url.endsWith('/destination')) return answer(draft({ ...ready, destination: 'Jaipur, Rajasthan' }))
+    if (init.method === 'POST' && url.endsWith('/confirm')) return answer({ ...confirmed(), requirements: { ...ready, destination: 'Jaipur, Rajasthan' } })
+    if (url.endsWith('/runs/generation')) return answer({ id: 'r2', status: 'queued', stages: [], outcome: null }, 202)
+    if (url.endsWith('/runs/r2')) return answer({ id: 'r2', status: 'running', stages: ['research'], outcome: null })
     return answer(confirmed())
   })
   show('/trips/' + tripId)
-  fireEvent.click(await screen.findByRole('button', { name: /Jaipur, Jaipur, Rajasthan/ }))
+  const candidate = await screen.findByRole('button', { name: /Jaipur, Rajasthan/ })
+  await waitFor(() => expect((candidate as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(candidate); fireEvent.click(candidate)
   expect(await screen.findByRole('heading', { name: 'Jaipur, Rajasthan' })).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'Review my trip' })).toBeTruthy()
+  await screen.findByText('Researching your destination')
   const [, init] = fetchMock.mock.calls.find(([url]) => url.endsWith('/destination'))!
   expect(JSON.parse(String(init.body))).toEqual({ candidate_index: 0 })
-  expect(requestCount('POST', path + '/runs/generation')).toBe(0)
-  expect(localStorage.getItem('traveller-active-run:' + tripId)).toBeNull()
+  expect(requestCount('POST', path + '/runs/generation')).toBe(1)
+  expect(requestCount('POST', path + '/confirm')).toBe(1)
+  expect(requestCount('POST', path + '/runs/r1/destination')).toBe(1)
+  expect(localStorage.getItem('traveller-active-run:' + tripId)).toBe('r2')
 })
 
 describe('guided discovery', () => {
@@ -233,10 +241,18 @@ describe('guided discovery', () => {
     expect(localCar().checked).toBe(false)
     expect(screen.queryByText('Fuel and driving costs')).toBeNull()
     fireEvent.change(screen.getByRole('combobox', { name: 'Will you need a return journey?' }), { target: { value: 'yes' } })
+    const returnSelect = screen.getByRole('combobox', { name: 'How would you like to get back?' })
+    expect(within(returnSelect).getByRole('option', { name: 'Same as outbound (Train)' })).toBeTruthy()
+    expect(within(returnSelect).queryByRole('option', { name: 'Train' })).toBeNull()
+    fireEvent.click(screen.getByText('Arrival and departure day timing'))
+    fireEvent.change(screen.getByLabelText('When can you start exploring on arrival day?'), { target: { value: '10:30' } })
+    fireEvent.change(screen.getByLabelText('Until what time can you explore on your last day?'), { target: { value: '16:00' } })
     fireEvent.change(screen.getByRole('spinbutton', { name: /group budget/ }), { target: { value: '25000' } })
     fireEvent.change(screen.getByRole('combobox', { name: 'Have you booked anything already?' }), { target: { value: 'no' } })
     fireEvent.click(screen.getByRole('button', { name: 'Review my trip' }))
     expect(await screen.findByRole('heading', { name: 'Review your trip' })).toBeTruthy()
+    expect(screen.getByText('10:30')).toBeTruthy()
+    expect(screen.getByText('16:00')).toBeTruthy()
     expect(screen.getByText(/Trip details saved/)).toBeTruthy()
     expect(requestCount('POST', path + '/confirm')).toBe(0)
     fireEvent.click(screen.getByRole('button', { name: 'Confirm my trip' }))
@@ -351,4 +367,13 @@ it('clears a previously saved automatic local-car default when reopening the edi
   expect(JSON.parse(String(init.body)).requirements.transport).toEqual({
     intercity: { outbound: { mode: 'hired_taxi' } }, vehicle: null,
   })
+})
+
+
+it('requires an outbound mode and rejects past dates before confirmation', () => {
+  const incomplete = { ...ready, transport: { ...ready.transport!, intercity: null },
+    travel_dates: { precision: 'exact' as const, start_date: '2000-01-01' } }
+  const errors = journeyReviewErrors(incomplete)
+  expect(errors['transport.intercity.outbound.mode']).toBeTruthy()
+  expect(errors['travel_dates.start_date']).toBeTruthy()
 })

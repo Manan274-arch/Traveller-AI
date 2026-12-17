@@ -1,4 +1,4 @@
-import type { Category, ConfirmedExpense, ItineraryResult, Message, Property, RefinementResult, VehicleCosts, VersionSummary, WorkspaceRefinement, RequirementsPatch, Run, Trip, TripPage, Turn } from './contracts'
+import type { LocalUsage, Category, ConfirmedExpense, ItineraryResult, Message, Property, RefinementResult, VehicleCosts, VersionSummary, WorkspaceRefinement, RequirementsPatch, Run, Trip, TripPage, Turn } from './contracts'
 
 const base = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '') + '/api/v1'
 
@@ -45,7 +45,7 @@ export const api = {
   send: (id: string, text: string) => request<Turn>(tripPath(id) + '/messages', 'POST', { text }),
   update: (id: string, requirements: RequirementsPatch) => request<Trip>(tripPath(id), 'PATCH', { requirements }),
   confirm: (id: string) => request<Trip>(tripPath(id) + '/confirm', 'POST'),
-  generate: (id: string, version?: number) => request<Run>(tripPath(id) + '/runs/generation', 'POST', version ? { expected_version: version } : {}),
+  generate: (id: string, version?: number, usage?: LocalUsage) => request<Run>(tripPath(id) + '/runs/generation', 'POST', { ...usage, expected_version: version }),
   run: (id: string, run: string, signal?: AbortSignal) => request<Run>(runPath(id, run), 'GET', undefined, signal),
   events: (id: string, run: string) => new EventSource(base + runPath(id, run) + '/events', { withCredentials: true }),
   choose: (id: string, run: string, candidate_index: number) => request<Trip>(runPath(id, run) + '/destination', 'POST', { candidate_index }),

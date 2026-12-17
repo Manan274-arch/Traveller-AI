@@ -80,8 +80,8 @@ it('separates category costs from property pricing and only discovers on request
   vi.stubGlobal('fetch', fetch)
   app('accommodation')
   expect(await screen.findByRole('heading', { name: 'Heritage Hotel' })).toBeTruthy()
-  expect(screen.getByText('Property price and budget fit are unverified.')).toBeTruthy()
-  expect(screen.getByText(/category-level estimate/)).toBeTruthy()
+  expect(screen.getByText(/not a quote for a specific property/)).toBeTruthy()
+  expect(screen.getByRole('link', { name: /Browse hotels on Maps/ })).toBeTruthy()
   expect(fetch).toHaveBeenCalledTimes(1)
   vi.useFakeTimers()
   fireEvent.click(screen.getByRole('button', { name: 'Find more stays' }))
@@ -115,7 +115,7 @@ it('shows outward and return journeys and sends only supported driving cost inpu
   await screen.findByRole('heading', { name: 'Journey back' })
   expect(screen.getByText(/Indicative fuel use 12.0 L/)).toBeTruthy()
   const section = within(screen.getByRole('region', { name: 'Transportation' }))
-  expect(section.getAllByText('Duration unknown')).toHaveLength(2)
+  expect(section.getAllByText(/Journey time not available/)).toHaveLength(2)
   fireEvent.change(section.getByLabelText(/Fuel price/), { target: { value: '104' } })
   fireEvent.click(section.getByRole('button', { name: 'Save driving costs' }))
   await screen.findByText(/Version 2/)
@@ -123,4 +123,37 @@ it('shows outward and return journeys and sends only supported driving cost inpu
   expect(JSON.parse(String(options.body))).toEqual({ kind: 'vehicle', expected_version: 1, vehicle: {
     mileage_km_per_litre: '15', fuel_price_inr_per_litre: '104', tolls_inr: null, parking_inr: null,
   } })
+})
+
+it('labels AI and mixed estimates with indicative affordability', async () => {
+  const plan: Itinerary = { ...fixture, budget: {
+    ...fixture.budget, complete: true, assessment: 'within_budget', assessment_basis: 'indicative_ai',
+    contains_ai_estimates: true, expenses: [
+      { component: 'food', status: 'estimated', provenance: 'ai_estimate', low: '300', high: '500',
+        confirmed: '0', evidence_ids: [], assumptions: [] },
+      { component: 'outbound_intercity', status: 'estimated', provenance: 'mixed', low: '900', high: '1200',
+        confirmed: '0', evidence_ids: ['toll-evidence'], assumptions: [], planning_rates: [{
+          component: 'outbound_intercity', unit: 'per_litre', low: '95', high: '105',
+          currency: 'INR', fuel_type: 'petrol', assumption: 'Indicative unit rate',
+        }] },
+    ],
+  } }
+  vi.stubGlobal('fetch', vi.fn(() => answer(snapshot(plan))))
+  app('budget')
+  expect(await screen.findByText('AI planning estimate')).toBeTruthy()
+  expect(screen.getAllByText(/Actual prices may differ/)).toHaveLength(1)
+  expect(screen.getByText('Mixed estimate')).toBeTruthy()
+  expect(screen.queryByText(/Unverified planning range/)).toBeNull()
+  expect(screen.getByText('Indicatively within budget')).toBeTruthy()
+})
+
+it('provides external hotel searches even when map discovery returns no stays', async () => {
+  const plan: Itinerary = { ...fixture, accommodation: null, accommodation_alternatives: [] }
+  const fetch = vi.fn(() => answer(snapshot(plan)))
+  vi.stubGlobal('fetch', fetch)
+  app('accommodation')
+  expect(await screen.findByRole('heading', { name: 'No mapped stays found yet' })).toBeTruthy()
+  expect(screen.getByRole('link', { name: /Browse hotels on Maps/ }).getAttribute('href')).toContain('google.com/maps/search/')
+  expect(screen.getByRole('link', { name: /Search booking options/ }).getAttribute('href')).toContain('google.com/search?')
+  expect(fetch).toHaveBeenCalledTimes(1)
 })

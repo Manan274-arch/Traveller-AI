@@ -9,24 +9,42 @@ import { categories, components, expenseAmount, expenseLabel, rupees, type Saved
 
 const assessments = { within_budget: 'Estimated within budget', potential_overrun: 'May exceed budget', over_budget: 'Above budget', incomplete: 'Costs incomplete' }
 const names = Object.keys(categories) as Category[]
-const colours = { accommodation: '#d5a64c', intercity_transport: '#427c9b', local_transport: '#779578', food: '#bd6a50' }
+const colours = { accommodation: '#b58946', intercity_transport: '#87452f', local_transport: '#70774b', food: '#ad6870' }
 const categoryIcons = { accommodation: BedDouble, intercity_transport: TrainFront, local_transport: Wallet, food: Utensils }
 const summaryAmount = (amount: string) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(amount))
 const countsFor = (booking: Booking, component: Component) =>
   booking.kind === 'intercity' ? component === booking.direction + '_intercity' : booking.kind === component
 
 export function ExpenseSummary({ expense }: { expense?: Expense }) {
-  if (!expense || expense.status === 'unknown') return <p>No estimate available yet.</p>
+  if (!expense) return <p>No estimate available yet.</p>
+  const missing = [...new Set(expense.missing_inputs)]
   return <div className="expense-display">
-    <div><strong>{expense.status === 'not_applicable' ? '—' : expenseAmount(expense)}</strong><small>{expenseLabel(expense)}</small></div>
-    {expense.status === 'partial' && <p>{rupees(expense.confirmed)} recorded. {expense.low == null ? 'The rest is unknown.' : 'The displayed range includes the recorded amount.'}</p>}
-    {!!expense.assumptions.length && <details><summary>How this was estimated</summary><ul>{expense.assumptions.map(note => <li key={note}>{note}</li>)}</ul></details>}
+    {expense.status === 'unknown' ? <p>No estimate available yet.</p> :
+      <div><strong>{expense.status === 'not_applicable' ? '—' : expenseAmount(expense)}</strong>
+        <small>{expense.status === 'partial' && missing.length && expense.low != null ? 'Known portion only' : expenseLabel(expense)}</small></div>}
+    {expense.status === 'partial' && (Number(expense.confirmed) > 0 || !missing.length) && <p>{rupees(expense.confirmed)} recorded. {expense.low == null ? 'The rest is unknown.' : 'The displayed range includes the recorded amount.'}</p>}
+    {expense.status === 'partial' && missing.length > 0 && expense.low != null && expense.provenance && <p>{expenseLabel(expense)}</p>}
+    {!!missing.length && <p className="small-note">{expense.low != null ? 'Some charges are not included in this range.' :
+      expense.component === 'accommodation' ? 'Add your stay cost when you know it.' :
+      expense.component === 'food' ? 'Add a food budget when you know it.' :
+      'Add your travel cost when you know it.'}</p>}
+
   </div>
 }
 
 export function BudgetPanel({ id, snapshot, save, busy, readOnly = false }: { id: string; snapshot: SavedItinerary; save: Save; busy: boolean; readOnly?: boolean }) {
   const { budget, requirements } = snapshot.itinerary
   const version = snapshot.version
+  const journeys = snapshot.itinerary.intercity ?? []
+  const outboundMode = journeys.find(item => item.direction === 'outbound')?.mode ?? requirements.transport?.intercity?.outbound?.mode
+  const hasReturn = requirements.transport?.return_required === true || journeys.some(item => item.direction === 'return')
+  const returnMode = journeys.find(item => item.direction === 'return')?.mode ?? requirements.transport?.intercity?.return?.mode ?? outboundMode
+  const modeNames: Record<string, string> = { flight: 'flight', train: 'train', bus: 'bus', own_car: 'car', hired_taxi: 'taxi' }
+  const there = modeNames[outboundMode ?? ''] ?? 'travel'
+  const back = modeNames[returnMode ?? ''] ?? 'travel'
+  const journeyScope = hasReturn
+    ? (there === 'flight' && back === 'flight' ? 'both flights' : there + ' there and ' + back + ' back')
+    : 'one-way ' + there
   const [panel, setPanel] = useState<'expense' | 'settings'>()
   const ceiling = Number(budget.planned_spending)
   const estimatedCategories = new Set(budget.expenses.filter(item => item.low != null && item.status !== 'not_applicable')
@@ -59,9 +77,10 @@ export function BudgetPanel({ id, snapshot, save, busy, readOnly = false }: { id
           <strong>{budget.complete && budget.estimated_high != null
             ? (Number(budget.known_low) === Number(budget.estimated_high) ? summaryAmount(budget.estimated_high) : summaryAmount(budget.known_low) + ' – ' + summaryAmount(budget.estimated_high))
             : 'Full estimate unavailable'}</strong>
-          <p>{estimatedCategories} of {names.length} categories with priced costs</p>
+          <p className="budget-included">For the whole group · {journeyScope}, stay, local travel and food.</p>
+          {!budget.complete && <p className="small-note">{estimatedCategories} of {names.length} categories with priced costs. Missing costs are not counted.</p>}
           {!budget.complete && estimatedCategories > 0 && <p>Known costs: {summaryAmount(budget.known_low)} – {summaryAmount(budget.known_high)}</p>}
-          {budget.complete && <p>{assessments[budget.assessment]}</p>}{!budget.complete && <p className="small-note">{assessments[budget.assessment]}</p>}
+          {budget.complete && <p>{budget.uses_contingency ? 'Estimated costs may use part of the contingency reserve.' : budget.assessment_basis === 'indicative_ai' && budget.assessment === 'within_budget' ? 'Indicatively within budget' : assessments[budget.assessment]}</p>}{!budget.complete && <p className="small-note">{budget.uses_contingency ? 'Known costs exceed the planned ceiling. Other costs remain unknown.' : assessments[budget.assessment]}</p>}
         </section>
       </div>
       <section className="panel allocation-panel"><div className="allocation-chart"
@@ -77,13 +96,20 @@ export function BudgetPanel({ id, snapshot, save, busy, readOnly = false }: { id
     </div>
     <section className="spending-strip panel">
       <div><span>Confirmed expenses</span><strong>{summaryAmount(budget.confirmed_total)}</strong></div>
-      <div><span>Remaining cash</span><strong>{summaryAmount(budget.remaining_budget)}</strong></div>
-      <div><span>Remaining planned allowance</span><strong>{summaryAmount(String(plannedRemaining))}</strong></div>
+      <div><span>Budget left after recorded spending</span><strong>{summaryAmount(budget.remaining_budget)}</strong></div>
+      <div><span>Spendable budget left (excluding reserve)</span><strong>{summaryAmount(String(plannedRemaining))}</strong></div>
       {!readOnly && <button className="button primary" onClick={() => setPanel('expense')}><Plus size={19} /> Add expense</button>}
     </section>
-    <p className="small-note">Attraction tickets, paid activities, shopping and personal expenses are separate from this budget.</p>
+    <p className="tab-disclaimer">Actual prices may differ. Estimates are for the whole group and cover accommodation, intercity travel (including return when requested), local transport and food. Attraction tickets, paid activities, shopping and personal expenses are separate.</p>
+    <details className="budget-method"><summary>About these estimates</summary>
+      <p>Allocations are spending targets, not quoted prices. AI and researched estimates are planning ranges; recorded expenses replace the corresponding estimate.</p>
+      <ul>{budget.expenses.filter(item => item.planning_rates?.length).map(item => <li key={item.component}>
+        {components[item.component].label}: {item.planning_rates!.map(rate => '₹' + rate.low + '–₹' + rate.high + ' ' + rate.unit.replaceAll('_', ' ')).join('; ')}
+      </li>)}</ul>
+    </details>
     <div className="category-grid">{names.map(category => <section className="panel topic-panel" key={category}>
-      <h3>{categories[category]}</h3><p className="allocated">Allocation {rupees(budget.allocations[category])}</p>
+      <h3>{category === 'intercity_transport' && hasReturn ? 'Intercity travel · round trip' : categories[category]}</h3><p className="allocated">Allocation {rupees(budget.allocations[category])}</p>
+      {budget.allocation_conflicts?.includes(category) && <p className="small-note">Known costs exceed this allocation.</p>}
       {budget.expenses.filter(item => components[item.component].category === category).map(item =>
         <div key={item.component} className="expense-line">{category === 'intercity_transport' && <p>{components[item.component].label}</p>}<ExpenseSummary expense={item} /></div>)}
     </section>)}</div>

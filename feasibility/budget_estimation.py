@@ -1,6 +1,7 @@
 """Run from the repository root: python -m feasibility.budget_estimation --live."""
 import argparse
 import json
+from pathlib import Path
 from collections import Counter
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -358,7 +359,8 @@ def pilot(scenario, tavily, ors, config):
 
 
 def extract_budget_rows(budget):
-    return {item.component: {"low": item.low, "high": item.high, "status": item.status, "assumptions": item.assumptions}
+    return {item.component: {"low": item.low, "high": item.high, "status": item.status, "assumptions": item.assumptions,
+                             "missing_inputs": item.missing_inputs}
             for item in budget.expenses}
 
 
@@ -370,7 +372,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--preflight", action="store_true")
+    parser.add_argument("--baseline", type=Path, help="Read the original sanitised JSONL to compare known budget components.")
     args = parser.parse_args()
+    baseline = {}
+    if args.baseline:
+        data = args.baseline.read_bytes()
+        encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+        baseline = {row["scenario"]: row["B_group_totals"] for row in
+                    map(json.loads, filter(str.strip, data.decode(encoding).splitlines())) if "scenario" in row}
+
     config = ProviderSettings(provider_retries=0)
     for scenario in SCENARIOS:
         scenario.confirmed()
@@ -388,7 +398,14 @@ def main():
                 raise SystemExit("Pilot blocked by available application quotas.")
             if args.live:
                 for scenario, tavily, ors in zip(SCENARIOS[:2], PILOT_LIMITS, (1, 3), strict=True):
-                    emit(pilot(scenario, tavily, ors, config))
+                    result = pilot(scenario, tavily, ors, config)
+                    if scenario.code in baseline:
+                        result["baseline_budget_comparison"] = {
+                            component: {"before": old.get("status"),
+                                        "after": result["B_group_totals"].get(component, {}).get("status")}
+                            for component, old in baseline[scenario.code].items()
+                        }
+                    emit(result)
         except (SQLAlchemyError, RunQuotaError) as error:
             raise SystemExit("Pilot blocked: " + type(error).__name__) from None
 

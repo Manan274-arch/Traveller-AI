@@ -14,7 +14,7 @@ from db.repositories.itinerary_repository import retrieve
 from db.repositories.research_quota import RunQuotaError
 from db.session import get_db
 from src.core.exceptions import TripStateConflictError
-from src.schemas.trip import TripRequirementsDraft, confirm_trip_requirements
+from src.schemas.trip import TripRequirementsDraft, confirm_trip_requirements, planning_review_fields, clarification_questions
 from src.services import conversation, refinement, trip_service
 from src.tools.providers import ProviderError
 
@@ -121,19 +121,21 @@ def send(trip_id: UUID, message: MessageInput, owner: AnonymousOwner, db: Databa
             except ValidationError as exc:
                 missing = list(dict.fromkeys(".".join(map(str, error["loc"])) or "requirements"
                                             for error in exc.errors()))
+            missing = list(dict.fromkeys([*missing, *planning_review_fields(updated)]))
             clarify = list(dict.fromkeys([*missing, *(item["field"].removeprefix("requirements.")
                                                      for item in rejected)]))
             if clarify:
-                labels = ", ".join(field.replace("_", " ") for field in clarify)
-                reply = f"Please clarify {labels}."
+                reply = clarification_questions(clarify)
                 if saved and rejected:
-                    reply = f"Saved {', '.join(field.replace('_', ' ') for field in saved)}. {reply}"
+                    reply = "I saved the valid details. " + reply
             else:
                 outcome = "confirmation_required"
                 reply = "Review the trip requirements and confirm them before generating an itinerary."
     except (ProviderError, RunQuotaError) as exc:
         code = exc.code if isinstance(exc, ProviderError) else "quota_exhausted"
-        details = exc.diagnostics if isinstance(exc, ProviderError) else []
+        details = [{"field": "interpretation", "reason": code, **item} for item in exc.diagnostics] if isinstance(exc, ProviderError) else [
+            {"field": "interpretation", "reason": "quota_exhausted", **{key: str(value) for key, value in exc.diagnostics.items() if value is not None}}
+        ]
         failure = "schema_validation" if code == "invalid_structured_output" else "provider"
         rejected = [{"stage": failure, **item} for item in details] or [
             {"stage": failure, "field": "interpretation", "reason": code},
@@ -142,7 +144,15 @@ def send(trip_id: UUID, message: MessageInput, owner: AnonymousOwner, db: Databa
             reply = "Please restate the itinerary change or trip details you want me to apply."
         else:
             outcome = "provider_unavailable"
-            reply = "Message interpretation is temporarily unavailable."
+            if isinstance(exc, RunQuotaError):
+                if exc.diagnostics.get("counter") == "concurrent_generation":
+                    reply = "Another trip request is still running. Wait for it to finish, then resend your message."
+                else:
+                    reply = "The assistant has reached today's usage limit. Try again after 5:30 AM IST, or use the trip controls."
+            elif code in {"quota_exhausted", "rate_limited"}:
+                reply = "The assistant is at its usage limit. Try again later, or use the trip controls."
+            else:
+                reply = "I couldn't interpret that message right now. Try sending it again, or use the trip controls."
     except conversation.RefinementResolutionError as exc:
         rejected = [exc.diagnostic]
         reply = str(exc)

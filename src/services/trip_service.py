@@ -13,6 +13,7 @@ from src.core.exceptions import (
 from db.models.trip import Trip
 from db.repositories import trip_repository
 from src.schemas.trip import (
+    structure_hard_constraints, unresolved_hard_constraints, planning_review_fields, clarification_questions, ModePreference, IntercityRequirements, IntercityBooking, JourneyDirection,
     ConfirmedTripRequirements,
     LegacyTripRequirements,
     LegacyTripResponse,
@@ -183,12 +184,39 @@ def confirm_trip(db: Session, trip_id: UUID, *, owner: str | None = None) -> Tri
             raise TripStateConflictError("Review the legacy requirements before confirming this trip.")
         if trip.status == TripStatus.CONFIRMED:
             return _response(trip)
-        draft = _stored_draft(trip)
+        draft = structure_hard_constraints(_stored_draft(trip))
+        transport = draft.transport
+        if transport:
+            # Existing bookings supply the actual mode if no preference was given.
+            intercity = transport.intercity or IntercityRequirements()
+            changes = {}
+            for booking in draft.existing_bookings or []:
+                if isinstance(booking, IntercityBooking):
+                    selected = transport.selected_mode(booking.direction)
+                    if selected is None or selected.mode == "no_preference":
+                        changes["outbound" if booking.direction == JourneyDirection.OUTBOUND else "return_leg"] = ModePreference(mode=booking.mode)
+            if changes:
+                transport = transport.model_copy(update={"intercity": intercity.model_copy(update=changes)})
+                draft = draft.model_copy(update={"transport": transport})
+        if (transport and transport.return_required and transport.intercity
+                and transport.intercity.outbound and not transport.intercity.return_leg
+                and not any(getattr(booking, "direction", None) == "return" for booking in draft.existing_bookings or [])):
+            intercity = transport.intercity.model_copy(update={"return_leg": transport.intercity.outbound})
+            draft = draft.model_copy(update={"transport": transport.model_copy(update={"intercity": intercity})})
+        missing = planning_review_fields(draft)
+        if missing:
+            raise TripStateConflictError(clarification_questions(missing), code="requirements_need_review")
+        if unresolved_hard_constraints(draft):
+            raise TripStateConflictError(
+                "A must-have cannot be checked automatically. Use the required room or transport controls "
+                "where applicable, or review and explicitly revise the requirement.",
+                code="constraints_need_review",
+            )
         try:
             confirm_trip_requirements(draft)
         except ValidationError as exc:
             raise TripRequirementsValidationError(exc) from None
-        return _update(db, trip, {"status": TripStatus.CONFIRMED})
+        return _update(db, trip, {**_requirements_columns(draft), "status": TripStatus.CONFIRMED})
 
 
 def delete_trip(db: Session, trip_id: UUID, *, owner: str | None = None) -> None:

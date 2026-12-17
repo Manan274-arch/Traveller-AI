@@ -56,7 +56,7 @@ def trip_payload():
         "duration_days": 5,
         "travellers": 2,
         "budget": {"amount": "1200.25"},
-        "transport": {"return_required": True},
+        "transport": {"return_required": True, "intercity": {"outbound": {"mode": "train"}}},
         "existing_bookings": [],
     }}
 

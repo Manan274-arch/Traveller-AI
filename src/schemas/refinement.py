@@ -2,7 +2,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.schemas.itinerary import GenerationResult
+from src.schemas.itinerary import GenerationResult, LocalUsage
 from src.schemas.trip import (
     ConfirmedExpense, ExpenseCategory, ExpenseComponent, LocalMode, MoneyAmount, OwnCarRequirementsPatch,
     Pace, TripDraftUpdate, TripDuration,
@@ -29,6 +29,11 @@ class Allocation(Action):
 class Vehicle(Action):
     kind: Literal["vehicle"]
     vehicle: OwnCarRequirementsPatch
+
+
+class LocalUsageChange(Action):
+    kind: Literal["local_usage"]
+    usage: LocalUsage
 
 
 class AttractionReplacement(Action):
@@ -69,7 +74,7 @@ class RequirementsChange(Action):
 
 
 Refinement = Annotated[
-    Expenses | Allocation | Vehicle | AttractionReplacement | AccommodationReplacement
+    Expenses | Allocation | Vehicle | LocalUsageChange | AttractionReplacement | AccommodationReplacement
     | DaySchedule | PaceChange | LocalTransport | DurationChange | RequirementsChange,
     Field(discriminator="kind"),
 ]

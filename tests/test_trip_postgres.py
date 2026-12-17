@@ -13,7 +13,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from src.core.exceptions import TripNotFoundError
+from src.core.exceptions import TripNotFoundError, TripStateConflictError
 from db.models.trip import Trip
 from db.session import create_database_engine
 from db.repositories import trip_repository
@@ -100,6 +100,10 @@ def test_trip_round_trip_and_crud(postgres_sessions, requirements):
         assert page.total == 2 and page.items == [second]
 
     with postgres_sessions() as db:
+        with pytest.raises(TripStateConflictError) as error:
+            trip_service.confirm_trip(db, first.id)
+        assert error.value.code == "constraints_need_review"
+        trip_service.update_trip(db, first.id, TripDraftUpdate.model_validate({"requirements": {"hard_constraints": []}}))
         confirmed = trip_service.confirm_trip(db, first.id)
         assert confirmed.status == "confirmed"
     with postgres_sessions() as db:

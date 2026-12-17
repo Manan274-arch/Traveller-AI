@@ -1,7 +1,8 @@
-import { useRef } from 'react'
+import { LocalUsageFields, hasLocalUsage } from '../LocalUsageFields'
+import { useRef, useState } from 'react'
 import { Bus, CarFront, ExternalLink, MapPin, Plane, TrainFront } from 'lucide-react'
 import { api } from '../api'
-import type { Journey, VehicleCosts } from '../contracts'
+import type { Journey, LocalUsage, VehicleCosts } from '../contracts'
 import { ExpenseSummary } from './BudgetPanel'
 import { LocalModeChange } from './PlanChanges'
 import { WorkspaceForm } from './WorkspaceForm'
@@ -43,7 +44,10 @@ export function TransportPanel({ id, snapshot, save, busy, readOnly = false }: {
       <div className="journey-body">
       <div className="journey-line"><strong><MapPin size={17} />{from || 'Origin unknown'}</strong><ModeIcon size={19} /><strong>{to || 'Destination unknown'}<MapPin size={17} /></strong></div>
       {!journey?.departs_at && !journey?.arrives_at && req.travel_dates?.precision === 'exact' && <p className="small-note">Trip {side === 'outbound' ? 'starts' : 'ends'} {plan.days[side === 'outbound' ? 0 : plan.days.length - 1]?.date ?? 'on a date to be confirmed'}. Departure and arrival times are unconfirmed.</p>}
-      <p>{journey?.estimated_minutes != null ? 'Indicative duration: ' + journey.estimated_minutes + ' min' : 'Duration unknown'}</p>
+      <p>{journey?.estimated_minutes != null ? (journey.duration_basis === 'approximate_flight' ? 'Approximate time in the air: ' : 'Indicative journey time: ') +
+        (journey.estimated_minutes >= 60 ? Math.floor(journey.estimated_minutes / 60) + 'h ' : '') +
+        (journey.estimated_minutes % 60 || journey.estimated_minutes < 60 ? journey.estimated_minutes % 60 + 'min' : '') :
+        'Journey time not available — check the provider.'}</p>
       {journey?.departs_at && <p>Recorded departure {indiaTime(journey.departs_at)} (IST)</p>}
       {journey?.arrives_at && <p>Recorded arrival {indiaTime(journey.arrives_at)} (IST)</p>}
       {metres != null && <p>Verified road distance {distance(metres)}</p>}
@@ -56,20 +60,22 @@ export function TransportPanel({ id, snapshot, save, busy, readOnly = false }: {
         const source = publicLink(item.source_url)
         return source && <p key={item.id} className="small-note"><a className="topic-link" href={source.href} target="_blank" rel="noopener noreferrer">{source.hostname} <ExternalLink size={12} /></a></p>
       })}
-      {mode !== 'own_car' && <p className="small-note">Check indicative schedules and fares with the provider before travelling.</p>}
       </div>
     </section>
   }
   return <section className="workspace-topic" aria-label="Transportation">
     <div className="budget-heading"><div><h2>Your journeys</h2><p>Intercity travel and getting around {req.destination}.</p></div></div>
+    <p className="tab-disclaimer">Actual prices and schedules may differ. {journeys.some(item => item.duration_basis === 'approximate_flight') && 'Approximate air times are distance-based, not confirmed direct flight services; allow for airport transfers, check-in and connections. '}Check your transport provider before travelling.</p>
     <div className="transport-grid">{journeyCard('outbound')}{(req.transport?.return_required || journeys.some(item => item.direction === 'return')) && journeyCard('return')}</div>
     <section className="panel topic-panel"><h2>Getting around locally</h2>
-      <p>{[...(vehicle?.use_locally ? ['Own car'] : []), ...plan.local_modes.map(modeLabel)].join(', ') || 'No local mode recorded'}</p>
+      <p>{[...(vehicle?.use_locally ? ['Own car'] : []), ...plan.local_modes.map(modeLabel)].join(', ') || (expense('local_transport')?.planning_rates?.length ? 'Walking and public transport assumed for budgeting' : 'Choose how you plan to get around')}</p>
       {vehicle?.use_locally && localLegs.length > 0 && <p>Mapped driving legs cover {distance(localDistance)}. This excludes trips without a network route.</p>}
       <ExpenseSummary expense={expense('local_transport')} />
       {!!req.existing_bookings?.some(item => item.kind === 'local_transport') &&
         <p>Saved bookings: {req.existing_bookings.filter(item => item.kind === 'local_transport').map(item => item.label).join(', ')}</p>}
       {plan.local_modes.includes('public_transport') && <p className="small-note">Driving routes on the map are road proxies. They do not confirm public transport services.</p>}
+      {!readOnly && hasLocalUsage(req.transport) && <LocalUsageEditor key={snapshot.version}
+        id={id} snapshot={snapshot} save={save} busy={busy} />}
       {!readOnly && <LocalModeChange key={snapshot.version} id={id} snapshot={snapshot} save={save} busy={busy} />}
     </section>
     {!readOnly && useCar && vehicle && <section className="panel topic-panel">
@@ -92,4 +98,16 @@ export function TransportPanel({ id, snapshot, save, busy, readOnly = false }: {
       </WorkspaceForm>
     </section>}
   </section>
+}
+
+function LocalUsageEditor({ id, snapshot, save, busy }: {
+  id: string; snapshot: SavedItinerary; save: Save; busy: boolean
+}) {
+  const [usage, setUsage] = useState<LocalUsage>(snapshot.local_usage ?? {})
+  return <details className="topic-disclosure"><summary>Change local travel estimates</summary>
+    <WorkspaceForm busy={busy} label="Update local estimate" success="Local estimate updated."
+      submit={() => save(() => api.refine(id, snapshot.version, { kind: 'local_usage', usage }))}>
+      <LocalUsageFields transport={snapshot.itinerary.requirements.transport} usage={usage} change={setUsage} />
+    </WorkspaceForm>
+  </details>
 }

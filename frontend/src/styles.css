@@ -337,3 +337,91 @@ body { background: radial-gradient(ellipse at top left, #f4eddf, transparent 56%
   .planning-choices article { min-height: auto; gap: 11px; }
   .planning-choices article > svg { width: 42px; height: 42px; padding: 8px; }
 }
+
+/* Review and confirmed generation are distinct actions. */
+.generation-cta { display: grid; gap: 10px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.generation-cta .button { width: 100%; min-height: 56px; justify-content: center; font-size: 1.05rem; }
+.generation-ready { display: flex; align-items: center; gap: 8px; margin: 0; color: #245d49; font-weight: 650; }
+.requirements-body .editor-submit:has(.generation-cta) { position: static; background: transparent; }
+.stay-overview.no-selected-stay { grid-template-columns: 1fr; }
+.stay-overview.no-selected-stay .stay-cost { min-height: 0; }
+.budget-method { margin-top: 14px; color: var(--muted); font-size: .9rem; }
+.budget-method summary { cursor: pointer; }
+
+/* Sandstone & clay: warm travel-journal palette. Legacy token names are kept for existing components. */
+:root {
+  --white: #f6e9d6;
+  --color-ivory: #e8d8c3;
+  --color-sage: #ecd4b8;
+  --color-forest: #503426;
+  --line: #d5bba0;
+  --ink: #3b2c22;
+  --muted: #6c5341;
+  --forest-hover: #76422e;
+  --color-terracotta: #a15a3f;
+  --color-ochre: #b58946;
+  --color-ocean: #73734c;
+  --surface-warm: #edceb1;
+  --clay: #87452f;
+  --clay-hover: #713723;
+  --olive: #676640;
+  --elevation: 0 8px 24px #67422519;
+  font-size: 16px;
+}
+body { background: radial-gradient(ellipse at 5% 3%, #f3dfc1 0, transparent 46%), radial-gradient(ellipse at 95% 30%, #e3bfa2, transparent 58%), var(--color-ivory); }
+.site-header { background: #efddc6f5; }
+.panel { background: var(--white); }
+.composer textarea, .field input, .field select, .field textarea, .option-chips button { background: #f6e9d6; border-color: #c9ad90; }
+.option-chips button { font-size: 15px; padding: 9px 12px; }
+.button { font-size: 15px; }
+.field-title, .field > label, .summary-list dd { font-size: 16px; }
+.summary-list > div, .message p { font-size: 15px; }
+.field-hint, .small-note, .form-key, .clarification-note { font-size: 13px; }
+@media (prefers-reduced-motion: no-preference) {
+  .button, .option-chips button, .trip-card { transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease; }
+  .button:hover:not(:disabled), .trip-card:hover { box-shadow: 0 4px 14px #50342618; }
+}
+
+/* Warm journal accents throughout discovery and landing. */
+:focus-visible { outline-color:#80462d; }
+.site-header { border-bottom-color:var(--line); }
+.brand-mark { background:var(--clay); color:#f8e4bf; }
+.primary { background:var(--clay); border-color:var(--clay); color:#fff8ed; }
+.primary:hover:not(:disabled) { background:var(--clay-hover); border-color:var(--clay-hover); }
+.secondary { background:#f4e4ce; border-color:#c8aa89; color:var(--color-forest); }
+.secondary:hover:not(:disabled), .icon-button:hover { background:#ecd2b4; }
+.nav-action, .examples button { border-color:#c8aa89; }
+.home-headline h1 { color:#503426; }
+.home-headline p { color:#70513a; }
+.home-panorama { background:linear-gradient(120deg,#67432c,#bc8151); }
+.home-panorama::after { background:linear-gradient(transparent,#39241788); }
+.choice-chat { background:radial-gradient(ellipse at 90% 100%,#a66b48,transparent 62%),#6b3926; color:#fff3df; }
+.choice-chat > svg { background:#dfb981; color:#573522; }
+.choice-chat .button { background:#f6e2c5; color:#573522; }
+.choice-guided { background:linear-gradient(100deg,#f0ddbd 56%,#d8a16b99),#eccea5; color:#683921; }
+.choice-guided::after { background:linear-gradient(90deg,#f0ddbd,transparent),url('/jaipur.jpg') center 48% / cover; }
+.choice-guided .button { background:#87452f; color:#fff8ed; }
+.choice-guided > svg { background:#e6bc8f; }
+.trip-grid .trip-card { background:#f5e7d2; border-color:var(--line); }
+.trip-card:hover { border-color:#b28b64; }
+.trip-art { background:linear-gradient(135deg,#69432c,#bd8657); color:#fff5e2; }
+.trip-art.jaipur-art { background:linear-gradient(100deg,#58392366,transparent),url('/jaipur.jpg') center 43% / cover,#8a6142; }
+.trip-art.gokarna-art { background:url('/gokarna.jpg') center / cover,#8e8058; }
+.trip-status { color:#573522; background:#f4e2c7; }
+.discovery .panel-heading { background:linear-gradient(110deg,#ebcfb0,#f6e7d0); }
+.planner, .guided-entry { background:#f1dec4; border-color:var(--line); }
+.planner > textarea, .entry-field input, .guided-entry input { background:#f7ead6; border-color:#c9ad90; }
+.message { background:#efe0ca; }
+.message.user { background:#ebc9a9; }
+.option-chips button[aria-pressed="true"] { background:#e8c39f; border-color:#a46a46; color:#503426; }
+.editor-submit { background:var(--white); }
+.summary-list > div { border-color:#e5cfb5; }
+.overlay { box-shadow:0 15px 64px #4e2d2055; background:#f4e4ce; }
+.overlay::backdrop { background:#3b271dc2; }
+.state.confirmed, .success-feedback, .completion { background:#e2e0c4; color:#4b502e; }
+.generation-ready { color:#515b34; }
+.icon-tile { background:#ecd0b2; }
+input[type="checkbox"], input[type="radio"] { accent-color:var(--clay); }
+
+.choice-chat .button:hover:not(:disabled) { background:#edcda3; color:#573522; }
+.choice-guided .button:hover:not(:disabled) { background:var(--clay-hover); color:#fff8ed; }

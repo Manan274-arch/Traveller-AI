@@ -18,8 +18,10 @@ export function expenseAmount(expense?: Expense) {
   return Number(expense.low) === Number(expense.high) ? rupees(expense.low) : rupees(expense.low) + '–' + rupees(expense.high)
 }
 export function expenseLabel(expense: Expense) {
-  return expense.status === 'estimated' ? (expense.evidence_ids.length ? 'Estimate based on sources' : 'Calculated estimate')
-    : { confirmed: 'Confirmed', partial: 'Partly confirmed', unknown: 'Estimate unavailable', not_applicable: 'Not applicable' }[expense.status]
+  const labels = { source_backed: 'Researched estimate', ai_estimate: 'AI planning estimate',
+    user_confirmed: 'Confirmed expense', mixed: 'Mixed estimate', unknown: 'Unknown', not_applicable: 'Not applicable' }
+  return expense.provenance ? labels[expense.provenance]
+    : { confirmed: 'Confirmed expense', partial: 'Estimate', unknown: 'Unknown', not_applicable: 'Not applicable', estimated: 'Estimate' }[expense.status]
 }
 export function workspaceError(error: unknown) {
   if (error instanceof ApiError) {

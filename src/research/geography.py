@@ -93,7 +93,7 @@ def validate_destination(name: str, features: list[PlaceFeature]) -> Destination
 
 def resolve_destination(name: str, features: list[PlaceFeature]) -> DestinationResolution:
     city, state, county = (name.split(",") + ["", ""])[:3]
-    expected_region = normalized(state)
+    expected_region = "" if normalized(state) == "india" else normalized(state)
     expected_county = normalized(county).removesuffix("district")
     matches = [
         feature for feature in features if is_indian(feature)
@@ -134,6 +134,36 @@ def resolve_destination(name: str, features: list[PlaceFeature]) -> DestinationR
     return DestinationResolution(status="ambiguous", candidates=distinct)
 
 
+def attraction_place(feature: PlaceFeature, context: DestinationContext, *,
+                     expanded: bool = False) -> LocationResult | None:
+    """Validate an identified Places record independently of text geocoding."""
+    props = feature.properties
+    point = feature.geometry.coordinates
+    countries = {normalized(value) for value in (props.country_a, props.country_code, props.country) if value}
+    regions = {normalized(value) for value in (props.region, props.state) if value}
+    categories = ("tourism.sights", "tourism.attraction", "beach")
+    if (not props.place_id.strip() or not normalized(props.name) or not countries
+            or not countries <= {"in", "ind", "india"}
+            or regions - {normalized(context.region)}
+            or not any(value == category or value.startswith(category + ".")
+                       for value in props.categories for category in categories)
+            or not (68 <= point[0] <= 98 and 6 <= point[1] <= 38)
+            or not inside(point, sightseeing_bounds(context, expanded=expanded))
+            or distance_m(context.centroid, point) > (35000 if expanded else 25000)):
+        return None
+    return LocationResult(status="verified", point=point, provider="geoapify", reason="structured_places")
+
+
+def sightseeing_bounds(context: DestinationContext, *, expanded: bool = False) -> Bounds:
+    if not expanded:
+        return context.bounds
+    lon, lat = context.centroid
+    # The rectangle is only a provider filter. A separate radial check caps sightseeing distance.
+    width = min(0.5, 35 / (111 * cos(radians(lat))))
+    height = 35 / 111
+    return lon - width, lat - height, lon + width, lat + height
+
+
 def match_location(query: EntityQuery, context: DestinationContext,
                    features: list[PlaceFeature], provider: Literal["ors", "geoapify"]) -> LocationResult:
     names = {normalized(name) for name in (query.name, *query.aliases) if normalized(name)}
@@ -147,9 +177,13 @@ def match_location(query: EntityQuery, context: DestinationContext,
             continue
         feature_region = normalized(prop.region or prop.state)
         local_match = any(value == city or value.startswith(city + "zone") for value in contexts)
-        near = distance_m(context.centroid, feature.geometry.coordinates) <= 12000
+        distance = distance_m(context.centroid, feature.geometry.coordinates)
+        near = distance <= 12000
+        same_district = bool(context.county and any(
+            value.removesuffix("district") == normalized(context.county).removesuffix("district")
+            for value in contexts)) and distance <= 25000
         if (feature_region and feature_region != region
-                or not local_match and not (feature_region == region and (near or context.is_region))):
+                or not local_match and not (feature_region == region and (near or same_district or context.is_region))):
             continue
         if (prop.layer or prop.result_type) in {
                 "locality", "localadmin", "county", "region", "country", "street", "neighbourhood", "city", "suburb",
@@ -262,6 +296,19 @@ def validate_route(response: DirectionsResponse, points: list[Point], profile: P
         raise ValueError("route summary and segments disagree")
     return RouteResult(status="verified_network", profile=profile, distance_m=props.summary.distance,
                        duration_s=props.summary.duration, geometry=geometry, segments=segments)
+
+
+def route_legs(providers: Providers, points: list[Point], profile: Profile) -> list[RouteResult]:
+    """Verify one ordered directions response and retain geometry for each segment."""
+    response = providers.directions(points, profile)
+    validated = validate_route(response, points, profile)
+    feature = response.features[0]
+    indices = feature.properties.way_points
+    return [
+        RouteResult(status="verified_network", profile=profile, distance_m=segment.distance,
+                    duration_s=segment.duration, geometry=validated.geometry[left:right + 1], segments=[segment])
+        for segment, (left, right) in zip(feature.properties.segments, pairwise(indices))
+    ]
 
 
 def route(providers: Providers, points: list[Point | None], profile: Profile,

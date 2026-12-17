@@ -252,3 +252,85 @@
 .alternative-stays .property-card:nth-child(even) .property-art { background:repeating-linear-gradient(36deg,transparent 0 24px,#f5d5a925 24px 26px),linear-gradient(110deg,#70503b,#af7851); }
 .alternative-stays .property-art { min-height:78px; }
 @media(max-width:760px) { .stay-overview { grid-template-columns:1fr; } }
+
+/* Sandstone & clay workspace; keep the proven horizontal navigation and journey layout. */
+.workspace-frame { background: radial-gradient(ellipse at 0 0,#f3dfc1,transparent 52%), #e7d3ba; min-height:100vh; }
+.workspace-rail { background:#eddbc2; border-bottom-color:#cdb094; }
+.workspace-topic { gap: 16px; }
+.workspace-topic .panel, .itinerary-timeline, .property-card, .allocation-chart > div, .journey-line > svg { background-color:#f5e7d1; }
+.workspace-topic .budget-estimate, .stay-overview .stay-cost { background:linear-gradient(120deg,#efd1af,#f1ddbe); }
+.workspace-topic .topic-panel { padding:20px 23px; }
+.workspace-topic .alternative-stays { background:transparent; padding:0; }
+.workspace-topic .topic-panel h3 { font-size:19px; line-height:1.3; }
+.workspace-topic .property-card h3 { font:600 23px/1.2 var(--serif); }
+.workspace-topic .topic-panel p, .journey-body p:not(.small-note), .allocation-legend li, .spending-strip span { font-size:16px; line-height:1.55; }
+.expense-display strong { font-size:20px; font-weight:750; color:var(--color-forest); font-variant-numeric:tabular-nums; }
+.expense-display small, .property-rate small, .workspace-topic .topic-panel .small-note { font-size:13px; color:var(--muted); }
+.expense-display small { display:inline-block; background:#e9d4b7; padding:2px 7px; border-radius:5px; }
+.budget-included { font-size:15px; line-height:1.45; }
+.tab-disclaimer { color:#6c5341; border-left:3px solid #b38655; padding:9px 12px; background:#f2e0c8; font-size:13px !important; line-height:1.55; border-radius:0 7px 7px 0; }
+.day-choice { background:#f2e2cb; font-size:16px; }
+.activity-row.kind-visit { background:#f0d7bd; border:1px solid #d8b28f; border-left:4px solid #ad6c45; padding-left:11px; }
+.activity-row.kind-visit.current-activity { background:#e9c4a2; border-color:#a86d46; }
+.activity-select, .activity-copy h3 { font-size:18px; line-height:1.3; }
+.activity-copy > p, .leg-detail { font-size:15px; line-height:1.55; }
+.activity-copy .activity-time { font-size:14px; font-weight:600; color:#775742; }
+.activity-copy .evidence, .leg-detail p { font-size:13px; }
+.activity-row.kind-meal { background:#ecd6b9; }
+.activity-row.kind-buffer { background:#ede0cd; }
+.itinerary-notes { background:#f0dfc7; }
+.property-list { grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr)); gap:14px; }
+.stay-empty-state { display:flex; align-items:center; gap:14px; border:1px dashed #c4a580; border-radius:12px; background:#f4e3cb; color:var(--color-forest); padding:18px; }
+.stay-empty-state h3 { font-size:18px; }
+.stay-search-actions { display:flex; flex-wrap:wrap; gap:10px; margin-block:12px; }
+.journey-card > header { background:linear-gradient(135deg,#5d6241,#686c42); }
+.journey-card.journey-return > header { background:linear-gradient(135deg,#88452f,#a65b3e); }
+.journey-line strong { font-size:17px; }
+@media (max-width:600px) {
+  .workspace-topic .topic-panel { padding:15px; }
+  .workspace-topic .alternative-stays { padding:0; }
+  .stay-search-actions > * { flex:1 1 100%; }
+}
+
+@media (max-width:600px) {
+  .allocation-panel { grid-template-columns:1fr; }
+  .allocation-chart { width:min(100%,185px); }
+  .workspace-topic .allocation-legend li { font-size:14px; }
+  .workspace-topic .expense-display strong { font-size:19px; }
+}
+
+/* Editorial banner, warm navigation, distinct olive/clay journey headers. */
+.workspace-rail { color:var(--color-forest); box-shadow:0 5px 18px #65401f12; }
+.workspace-rail .workspace-sections :is(button,a) { color:#654934; }
+.workspace-rail .workspace-sections :is(button,a):hover { background:#e9c9a7; }
+.workspace-rail .workspace-sections [aria-current] { background:#87452f; color:#fff8ed; box-shadow:inset 0 -2px #e6b96f; }
+.destination-header { background:linear-gradient(115deg,#583522,#8b5538 75%,#875333); }
+.destination-header.jaipur-art { background:linear-gradient(90deg,#533321 5%,#603923ef 38%,#603923cc 86%),url('/amber-fort.jpg') right 46% / cover,#653e28; }
+.destination-header.gokarna-art { background:linear-gradient(90deg,#533321 7%,#603923ef 38%,#603923cc 86%),url('/gokarna.jpg') center 51% / cover,#653e28; }
+.destination-header :is(.itinerary-facts span,.snapshot-state,.eyebrow) { color:#fae8d2; }
+.budget-heading h2,.stay-heading h2,.allocation-chart strong,.spending-strip strong { color:var(--color-forest); }
+.budget-total { color:#fff0d7; background:radial-gradient(ellipse at right bottom,#895537,transparent 65%),#633725; }
+.budget-estimate { color:#503426; }
+.stay-facts span,.status-tag { background:#ebd6b9; color:#5b3c28; }
+.property-art { color:#f5e0bf; background:repeating-linear-gradient(128deg,transparent 0 32px,#f2d6a920 32px 35px),linear-gradient(120deg,#75462d,#ad754b); }
+.alternative-stays .property-card:nth-child(even) .property-art { background:repeating-linear-gradient(36deg,transparent 0 24px,#f5d5a925 24px 26px),linear-gradient(110deg,#646442,#8d865a); }
+.activity-row.kind-visit.current-activity { box-shadow:inset 0 0 0 1px #aa653c; border-left-width:4px; }
+.activity-row:not(:last-child)::after { border-left-color:#d6b89a; }
+.activity-icon { background:#efdfc7; border-color:#ddc1a1; }
+.activity-row.kind-transfer .activity-icon { background:#e4e0c4; color:#505633; }
+.activity-row.kind-meal .activity-icon { background:#eec7a6; color:#824526; }
+.activity-row.kind-buffer .activity-icon { background:#e9ddc7; color:#70533c; }
+.activity-row.hotel-leg { background:#e9e3c8; }
+.day-choice[aria-pressed=true] { background:#87452f; color:#fff8ed; box-shadow:inset 0 -3px #dfae6b; }
+.day-choice[aria-pressed=true] span { color:#f9e4cc; }
+.journey-line { color:#62442d; }
+.journey-line::before { border-top-color:#b49a77; }
+.travel-map { background:#e8ddc8; }
+.itinerary-marker { background:#87452f; }
+.itinerary-marker.hotel { background:#676640; }
+.itinerary-marker.selected { outline-color:#b57f3c; }
+.map-legend b { background:#676640; }
+.allocation-track { background:#e1ccb2; }
+.restore-choice { background:#eddcc2; }
+
+.workspace-rail .workspace-sections [aria-current]:hover { background:var(--clay-hover); color:#fff8ed; }

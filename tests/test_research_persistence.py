@@ -155,3 +155,29 @@ def test_public_cache_freshness_and_retention(postgres_database):
     assert ResearchStore(sessions, retention_enabled=True).get("places") == licensed
     assert disabled.get("places") is None
     assert enabled.get("places", now=claim.expires_at) is None
+
+
+def test_location_clarification_returns_only_admission_slot(postgres_database, monkeypatch):
+    from db.models.research import UsageCounter
+    from db.repositories.research_quota import period
+    from src.core.config import settings
+
+    engine, schema = postgres_database
+    with engine.begin() as db:
+        command.upgrade(migration_config(db, schema), "head")
+    sessions = sessionmaker(engine.execution_options(schema_translate_map={None: schema}))
+    monkeypatch.setattr(settings, "daily_generation_limit", 1)
+    quota = QuotaStore(sessions)
+    day = period(datetime.now(UTC), "day")
+    with quota.run() as meter:
+        reservation = meter.reserve(Operation.GEOCODE)
+        meter.settle(reservation, units=1)
+        meter.return_slot_for_clarification = True
+    with sessions() as db:
+        assert db.get(UsageCounter, "runs:" + day).used == 0
+        assert db.get(UsageCounter, f"global:{Operation.GEOCODE}:day:{day}").used == 1
+    with quota.run():
+        pass
+    with pytest.raises(RunQuotaError):
+        with quota.run():
+            pytest.fail("A completed generation must not be refunded")

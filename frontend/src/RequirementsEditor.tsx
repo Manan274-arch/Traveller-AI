@@ -4,6 +4,27 @@ import { ApiError, errorMessage } from './api'
 import type { Accommodation, Booking, Dates, FuelType, IntercityMode, LocalMode, Pace, Requirements, RequirementsPatch, Transport } from './contracts'
 
 const modes: Record<IntercityMode, string> = { train: 'Train', bus: 'Bus', flight: 'Flight', own_car: 'My own car', hired_taxi: 'Taxi', no_preference: 'Help me decide' }
+const journeyModes = Object.fromEntries(Object.entries(modes).filter(([mode]) => mode !== 'no_preference')) as Partial<Record<IntercityMode, string>>
+const indiaToday = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10)
+export function journeyReviewErrors(r: Requirements): Record<string, string> {
+  const errors: Record<string, string> = {}
+  const outbound = r.transport?.intercity?.outbound?.mode
+  const returning = r.transport?.intercity?.return?.mode
+  const booked = r.existing_bookings?.filter(b => b.kind === 'intercity') ?? []
+  const bookedThere = booked.some(b => b.kind === 'intercity' && b.direction === 'outbound')
+  const bookedBack = booked.some(b => b.kind === 'intercity' && b.direction === 'return')
+  const outboundKnown = !!outbound && outbound !== 'no_preference'
+  if (!outboundKnown && !bookedThere) errors['transport.intercity.outbound.mode'] = 'Choose how you’ll get to your destination.'
+  if (r.transport?.return_required && !bookedBack && (returning === 'no_preference' || (!returning && !outboundKnown && !bookedThere)))
+    errors['transport.intercity.return.mode'] = 'Choose how you’ll travel back.'
+  const dates = r.travel_dates
+  const today = indiaToday()
+  if (dates?.precision === 'exact' && dates.start_date && dates.start_date < today) errors['travel_dates.start_date'] = 'Choose today or a future date.'
+  if (dates?.precision === 'month' && dates.year && dates.month && (String(dates.year).padStart(4, '0') + '-' + String(dates.month).padStart(2, '0')) < today.slice(0, 7))
+    errors['travel_dates.month'] = 'Choose the current month or a future month.'
+  if (dates?.precision === 'window' && dates.latest_start && dates.latest_start < today) errors['travel_dates.latest_start'] = 'Choose a date range that includes upcoming dates.'
+  return errors
+}
 const localModes: Record<LocalMode, string> = { walking: 'Walking', public_transport: 'Public transport', auto_rickshaw: 'Auto rickshaw', hired_taxi: 'Taxi', rental_car: 'Rental car', rental_scooter: 'Rental scooter' }
 const fuels: Record<FuelType, string> = { petrol: 'Petrol', diesel: 'Diesel', cng: 'CNG', electric: 'Electric', other: 'Other fuel' }
 const pace: Record<Pace, string> = { relaxed: 'Relaxed — fewer stops, more downtime', balanced: 'Balanced — sightseeing with breaks', fast: 'Packed — fit in more stops' }
@@ -35,7 +56,7 @@ function Choice<K extends string>({ options, value, change, empty = 'No preferen
 }
 
 function Input({ value, change, type = 'text', min, max, step, placeholder, ...field }: FieldProps & {
-  value: string | number | null | undefined; change: (value: string) => void; type?: string; min?: number; max?: number; step?: string; placeholder?: string
+  value: string | number | null | undefined; change: (value: string) => void; type?: string; min?: number | string; max?: number; step?: string; placeholder?: string
 }) {
   return <Control {...field}>{props => <input {...props} type={type} min={min} max={max} step={step}
     placeholder={placeholder} value={value ?? ''} onChange={e => change(e.target.value)} />}</Control>
@@ -93,7 +114,7 @@ function basicErrors(r: Requirements): Record<string, string> {
   if (r.transport?.return_required == null) errors['transport.return_required'] = 'Choose a return trip or one-way trip.'
   if (r.transport && ownCar(r.transport) && r.transport.vehicle?.use_locally == null) errors['transport.vehicle.use_locally'] = 'Tell us whether you will also drive around the destination.'
   if (r.existing_bookings == null) errors.existing_bookings = 'Tell us whether anything is already booked.'
-  return errors
+  return { ...errors, ...journeyReviewErrors(r) }
 }
 
 export function formErrors(error: unknown) {
@@ -193,11 +214,22 @@ export function RequirementsEditor({ tripId, initial, save, cancel, switchToChat
   const car = (value: Partial<typeof vehicle>) => transport({ vehicle: { ...vehicle, ...value } })
   const setMode = (direction: 'outbound' | 'return', mode: IntercityMode | null) => {
     const previous = t.intercity?.[direction]
+    const followsOutbound = direction === 'outbound' && t.intercity?.return?.mode === previous?.mode
+      && t.intercity?.return?.strength !== 'required'
     transport({ intercity: { outbound: null, return: null, ...t.intercity,
+      ...(followsOutbound ? { return: null } : {}),
       [direction]: mode ? { mode, strength: previous?.mode === mode ? previous.strength : 'preferred' } : null } })
   }
   const setBookings = (value: Booking[] | null) => put('existing_bookings', value)
   const usingCar = ownCar(t) || t.vehicle?.use_locally === true
+  const outboundMode = t.intercity?.outbound?.mode
+  const returningMode = t.intercity?.return?.mode
+  const returnOptions = Object.fromEntries(Object.entries(journeyModes).filter(([value]) => value !== outboundMode)) as Partial<Record<IntercityMode, string>>
+  const timeValue = (minute?: number | null) => minute == null ? '' : String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0')
+  const setSightseeingTime = (key: 'arrival_day_start_minute' | 'departure_day_end_minute', value: string) => {
+    const [hours, minutes] = value.split(':').map(Number)
+    put('preferences', { ...draft.preferences, [key]: value ? hours * 60 + minutes : null })
+  }
 
 
   function focusError(fields: Record<string, string>) {
@@ -256,14 +288,14 @@ export function RequirementsEditor({ tripId, initial, save, cancel, switchToChat
       <Choice<Dates['precision']> name="travel_dates.precision" label="When would you like to travel?" required empty="Choose how well you know your dates"
         options={{ exact: 'I know my start date', month: 'I know the month and year', window: 'I can leave within a date range' }} value={dates?.precision}
         change={v => put('travel_dates', v === 'exact' ? { precision: v, start_date: '' } : v === 'month' ? { precision: v, year: 0, month: 0 } : v === 'window' ? { precision: v, earliest_start: '', latest_start: '' } : null)} />
-      {dates?.precision === 'exact' && <Input name="travel_dates.start_date" label="First day of your trip" required type="date" value={dates.start_date} change={start_date => put('travel_dates', { ...dates, start_date })} />}
+      {dates?.precision === 'exact' && <Input name="travel_dates.start_date" label="First day of your trip" required type="date" min={indiaToday()} value={dates.start_date} change={start_date => put('travel_dates', { ...dates, start_date })} />}
       {dates?.precision === 'month' && <>
         <Choice name="travel_dates.month" label="Which month?" required empty="Choose a month" options={Object.fromEntries(Array.from({length: 12}, (_, i) => [String(i + 1), new Intl.DateTimeFormat('en-IN', {month: 'long'}).format(new Date(2025, i, 1))]))} value={dates.month ? String(dates.month) : null} change={v => put('travel_dates', { ...dates, month: Number(v) })} />
         <Input name="travel_dates.year" label="Which year?" required type="number" min={1} max={9999} placeholder="e.g. 2027" value={dates.year || ''} change={v => put('travel_dates', { ...dates, year: Number(v) })} />
       </>}
       {dates?.precision === 'window' && <>
         <Input name="travel_dates.earliest_start" label="Earliest day you could leave" required type="date" value={dates.earliest_start} change={earliest_start => put('travel_dates', { ...dates, earliest_start })} />
-        <Input name="travel_dates.latest_start" label="Latest day you could leave" required type="date" value={dates.latest_start} change={latest_start => put('travel_dates', { ...dates, latest_start })} />
+        <Input name="travel_dates.latest_start" label="Latest day you could leave" required type="date" min={indiaToday()} value={dates.latest_start} change={latest_start => put('travel_dates', { ...dates, latest_start })} />
       </>}
       <Input name="duration_days" label="How many days is the trip?" required type="number" min={1} max={14} placeholder="e.g. 4" hint="Include travel days. Up to 14 days." value={draft.duration_days} change={v => put('duration_days', num(v))} />
       <Input name="travellers" label="How many people are travelling?" required type="number" min={1} placeholder="e.g. 2" hint="Include yourself." value={draft.travellers} change={v => put('travellers', num(v))} />
@@ -273,18 +305,30 @@ export function RequirementsEditor({ tripId, initial, save, cancel, switchToChat
       <Choice name="transport.return_required" label="Will you need a return journey?" required empty="Choose a trip type"
         options={{yes:'Yes — include the journey back',no:'No — this is a one-way trip'}} value={showBool(t.return_required)}
         change={v => transport({ return_required: pickBool(v) })} />
-      <div className="full transport-options" role="group" aria-label="How would you like to get there?">
-        <span className="field-title">How would you like to get there? <small>Optional</small></span>
-        <div className="option-chips">{Object.entries(modes).map(([value, title]) => {
+      <div className="full transport-options" role="group" aria-label="How would you like to get there?" data-field="transport.intercity.outbound.mode">
+        <span className="field-title">How would you like to get there? <span className="required-mark">*</span></span>
+        <div className="option-chips">{Object.entries(journeyModes).map(([value, title]) => {
           const Icon = { train: TrainFront, bus: Bus, flight: Plane, own_car: Car, hired_taxi: Car }[value]
-          const selected = (t.intercity?.outbound?.mode ?? 'no_preference') === value
+          const selected = t.intercity?.outbound?.mode === value
           return <button type="button" key={value} aria-pressed={selected} onClick={() => setMode('outbound', value as IntercityMode)}>{Icon && <Icon size={16} />}{title}</button>
         })}</div>
+        {errors['transport.intercity.outbound.mode'] && <small className="field-error">{errors['transport.intercity.outbound.mode']}</small>}
       </div>
-      {t.return_required && <Choice name="transport.intercity.return.mode" label="How would you like to get back?" options={modes}
-        empty="No separate preference" value={t.intercity?.return?.mode} change={v => setMode('return', v)} />}
+      {t.return_required && <Choice name="transport.intercity.return.mode" label="How would you like to get back?" options={returnOptions}
+        empty={outboundMode ? "Same as outbound (" + (journeyModes[outboundMode] ?? outboundMode) + ")" : "Choose a return mode"}
+        value={returningMode === outboundMode ? null : returningMode} change={v => setMode('return', v)} />}
+      <details className="personalise full">
+        <summary>Arrival and departure day timing <small>Optional</small></summary>
+        <div className="field-grid personal-fields">
+          <Control name="preferences.arrival_day_start_minute" label="When can you start exploring on arrival day?" hint="Leave blank for a provisional 14:00 start if your arrival is unknown. Include time to reach town.">{props =>
+            <input {...props} type="time" value={timeValue(draft.preferences.arrival_day_start_minute)} onChange={e => setSightseeingTime('arrival_day_start_minute', e.target.value)} />}</Control>
+          {t.return_required && <Control name="preferences.departure_day_end_minute" label="Until what time can you explore on your last day?" hint="Leave blank for a provisional 13:00 finish (17:00 on same-day trips). Allow time for baggage and your journey back.">{props =>
+            <input {...props} type="time" value={timeValue(draft.preferences.departure_day_end_minute)} onChange={e => setSightseeingTime('departure_day_end_minute', e.target.value)} />}</Control>}
+          <p className="small-note full">Times are local. Recorded arrival and departure times still limit the sightseeing window.</p>
+        </div>
+      </details>
       <details className="personalise full" ref={localOptions} open={initiallyIntercityCar || undefined}>
-        <summary>How would you get around locally? <small>Optional{vehicle.use_locally ? ' ? My own car selected' : ''}</small></summary>
+        <summary>How would you get around locally? <small>Optional{vehicle.use_locally ? ' · My own car selected' : ''}</small></summary>
         <div className="personal-fields" data-field="transport.vehicle.use_locally">
           <small className="field-hint">Select any options that suit you. Leave them blank for no preference.</small>
           <div className="checks">
@@ -293,7 +337,7 @@ export function RequirementsEditor({ tripId, initial, save, cancel, switchToChat
               <label key={key}><input type="checkbox" checked={t.local_modes?.includes(key as LocalMode) ?? false}
                 onChange={e => transport({ local_modes: e.target.checked ? [...(t.local_modes ?? []), key as LocalMode] : (t.local_modes ?? []).filter(v => v !== key) })} />{value}</label>)}
           </div>
-          {carChoice === 'automatic' && vehicle.use_locally && <small className="field-hint">Selected because you?re driving to or from your destination. You can untick it.</small>}
+          {carChoice === 'automatic' && vehicle.use_locally && <small className="field-hint">Selected because you’re driving to or from your destination. You can untick it.</small>}
         </div>
       </details>
       {usingCar && <>

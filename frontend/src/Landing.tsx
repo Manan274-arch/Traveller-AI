@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowRight, CalendarDays, Compass, ListChecks, MapPin, MessageCircle, Plus, TrainFront, Users, Waves, MountainSnow } from 'lucide-react'
+import { ArrowDown, ArrowRight, CalendarDays, Compass, ListChecks, MapPin, MessageCircle, TrainFront, Users, Waves, MountainSnow } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, errorMessage } from './api'
@@ -146,14 +146,14 @@ export function Landing() {
     </Overlay>
     <section className="trip-section" id="trips" aria-labelledby="trip-list-title">
       <div className="section-heading"><div><h2 id="trip-list-title">My trips</h2><p>Pick up where you left off on this browser.</p></div>
-        <button className="button secondary" type="button" onClick={() => { document.getElementById('hero-title')?.scrollIntoView(); document.querySelector<HTMLButtonElement>('.choice-chat button')?.focus() }}><Plus size={17} /> New trip</button></div>
+      </div>
       {listError && <Notice>{listError} <button className="text-button" onClick={() => { setLoading(true); setReload(n => n + 1) }}>Try again</button></Notice>}
       {loading && <Loading>Loading your trips…</Loading>}
       {trips.length > 0 && <div className="trip-grid">{trips.map(trip => <TripCard key={trip.id} trip={trip} />)}</div>}
       {!loading && !listError && trips.length === 0 && <div className="empty panel"><div className="icon-tile"><Compass size={24} /></div><div><h3>No trips yet</h3><p>Start a trip above and it will appear here.</p></div></div>}
       {!loading && page && trips.length < page.total && <button className="button secondary more" onClick={more}>Load more trips <ArrowDown size={16} /></button>}
     </section>
-    <footer className="site-footer"><span>Traveller AI</span><span><a href="https://commons.wikimedia.org/wiki/File:Panorama_of_Amber_Fort.jpg">Amer Fort photo by Slyronit (CC BY-SA 4.0)</a> ? <a href="https://commons.wikimedia.org/wiki/File:Om_beach_Gokarna.JPG">Om Beach photo by Axis of eran (CC0)</a> ? Hawa Mahal photo by <a href="https://commons.wikimedia.org/wiki/File:Hawa_Mahal_2011.jpg">Marcin Białek</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a></span></footer>
+    <footer className="site-footer"><span>Traveller AI</span><span><a href="https://commons.wikimedia.org/wiki/File:Panorama_of_Amber_Fort.jpg">Amer Fort photo by Slyronit (CC BY-SA 4.0)</a> · <a href="https://commons.wikimedia.org/wiki/File:Om_beach_Gokarna.JPG">Om Beach photo by Axis of eran (CC0)</a> · Hawa Mahal photo by <a href="https://commons.wikimedia.org/wiki/File:Hawa_Mahal_2011.jpg">Marcin Białek</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a></span></footer>
   </main>
 }
 function TripCard({ trip }: { trip: Trip }) {

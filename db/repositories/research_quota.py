@@ -49,6 +49,10 @@ def lock_counters(db: Session, keys: list[str]) -> dict[str, UsageCounter]:
 class RunQuotaError(Exception):
     """No new research run can be admitted."""
 
+    def __init__(self, message, *, counter=None, limit=None, used=None):
+        super().__init__(message)
+        self.diagnostics = {"counter": counter, "limit": limit, "used": used}
+
 
 class QuotaStore:
     def __init__(self, sessions: sessionmaker[Session]):
@@ -67,14 +71,24 @@ class QuotaStore:
             ).limit(1))
             limit = 12 if refinement else 30 if conversation else 4 if accommodation_follow_up else settings.daily_generation_limit
             if active is not None or counters[daily].used >= limit:
-                raise RunQuotaError("research concurrency or daily generation limit reached")
+                raise RunQuotaError("research concurrency or daily generation limit reached",
+                                    counter="concurrent_generation" if active is not None else "per_generation",
+                                    limit=1 if active is not None else limit,
+                                    used=1 if active is not None else counters[daily].used)
             counters[daily].used += 1
             db.add(ResearchRun(id=run_id, expires_at=now + timedelta(minutes=10)))
+        meter = RunMeter(self.sessions, run_id, accommodation_follow_up=accommodation_follow_up, conversation=conversation, refinement=refinement)
         try:
-            yield RunMeter(self.sessions, run_id, accommodation_follow_up=accommodation_follow_up, conversation=conversation, refinement=refinement)
+            yield meter
         finally:
             with self.sessions.begin() as db:
-                db.get(ResearchRun, run_id).finished = True
+                # Serialize settlement with admission; provider counters are never refunded.
+                counters = lock_counters(db, ["run-admission", daily])
+                row = db.get(ResearchRun, run_id, with_for_update=True)
+                if row and not row.finished:
+                    if bucket == "runs" and meter.return_slot_for_clarification:
+                        counters[daily].used = max(0, counters[daily].used - 1)
+                    row.finished = True
 
 
 class RunMeter:
@@ -84,6 +98,17 @@ class RunMeter:
         self.accommodation_follow_up = accommodation_follow_up
         self.conversation = conversation
         self.refinement = refinement
+        self.return_slot_for_clarification = False
+
+    def token_headroom(self) -> int:
+        """Read advisory headroom; admission still uses the locked counters."""
+        now = datetime.now(UTC)
+        ceilings = {f"groq-tokens:{scope}:{period(now, scope)}": cap
+                    for scope, cap in (("minute", 8000), ("day", 200000))}
+        with self.sessions() as db:
+            used = dict(db.execute(select(UsageCounter.key, UsageCounter.used).where(
+                UsageCounter.key.in_(ceilings))).all())
+        return min(cap - used.get(key, 0) for key, cap in ceilings.items())
 
     def reserve(self, operation: Operation, units: int = 1, *, tokens: int = 0) -> UUID:
         if units <= 0 or tokens < 0 or (tokens and operation != Operation.GROQ):
@@ -106,8 +131,17 @@ class RunMeter:
             if run is None or run.finished or run.expires_at <= datetime.now(UTC):
                 raise ProviderError(operation, "run_expired")
             rows = lock_counters(db, list(charges))
-            if any(rows[key].used + amount > cap for key, (amount, cap, _) in charges.items()):
-                raise ProviderError(operation, "quota_exhausted")
+            denied = []
+            for key, (amount, cap, metric) in charges.items():
+                if rows[key].used + amount <= cap:
+                    continue
+                scope = key.split(":")[2] if key.startswith("global:") else key.split(":")[1]
+                counter = ("per_generation" if key.startswith("run:") else "monthly_credits"
+                           if scope == "month" else f"{'tokens' if metric == 'tokens' else 'requests'}_per_{scope}")
+                denied.append({"counter": counter, "limit": str(cap), "used": str(rows[key].used),
+                               "requested": str(amount)})
+            if denied:
+                raise ProviderError(operation, "quota_exhausted", diagnostics=denied)
             for key, (amount, _, _) in charges.items():
                 rows[key].used += amount
             reservation_id = uuid4()

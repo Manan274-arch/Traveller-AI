@@ -172,6 +172,11 @@ class ForecastResponse(BaseModel):
     daily_units: dict[str, str]
 
 
+def structured_reservation(schema, system: str, payload: dict, max_tokens: int) -> int:
+    prompt = json.dumps(payload, ensure_ascii=False)
+    return len((system + prompt + json.dumps(schema.model_json_schema())).encode()) + max_tokens + 256
+
+
 class Providers:
     def __init__(self, client: httpx.Client, config: ProviderSettings, meter: UsageMeter):
         self.client, self.config, self.meter = client, config, meter
@@ -310,12 +315,16 @@ class Providers:
                                      "start_date": start.isoformat(), "end_date": end.isoformat(),
                                      "daily": ",".join(key for key in DailyForecast.model_fields if key != "time")})
 
+    def structured_headroom(self) -> int:
+        headroom = getattr(self.meter, "token_headroom", None)
+        return max(0, min(8000, headroom())) if headroom else 8000
+
     def structured(self, schema: type[T], system: str, payload: dict, *, max_tokens: int = 700) -> T:
         operation = Operation.GROQ
         api_key = self._key(operation, self.config.groq_api_key)
         prompt = json.dumps(payload, ensure_ascii=False)
         # UTF-8 byte count is a conservative text-token bound. Include schema and wrapper overhead.
-        reserved_tokens = len((system + prompt + json.dumps(schema.model_json_schema())).encode()) + max_tokens + 256
+        reserved_tokens = structured_reservation(schema, system, payload, max_tokens)
         if not 1 <= max_tokens <= 1500 or reserved_tokens > 8000:
             raise ProviderError(operation, "prompt_budget_exceeded")
         reservation = self.meter.reserve(operation, tokens=reserved_tokens)

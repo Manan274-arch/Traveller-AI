@@ -7,9 +7,9 @@ import { workspaceError } from './workspaceData'
 import { Mark } from './WorkspaceForm'
 
 function clarification(turn: Turn) {
-  const issue = turn.rejected.find(item => item.stage === 'provider' || item.reason.includes('quota'))
-  if (issue?.reason.includes('quota') || issue?.reason === 'rate_limited') return 'The assistant has reached its usage limit. Try again later.'
-  if (turn.status === 'provider_unavailable') return 'The assistant is temporarily unavailable. Your message is still here.'
+  const issue = turn.rejected.find(item => item.stage === 'provider' || item.reason?.includes('quota'))
+  if (issue?.reason?.includes('quota') || issue?.reason === 'rate_limited') return turn.reply + ' Your message is still here.'
+  if (turn.status === 'provider_unavailable') return turn.reply + ' Your message is still here.'
   if (turn.status === 'clarification_required') return 'Please clarify before a change can be saved.'
   return ''
 }

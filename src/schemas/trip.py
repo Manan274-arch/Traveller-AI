@@ -1,4 +1,5 @@
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
+from calendar import monthrange
 from decimal import Decimal
 from enum import StrEnum
 from typing import Annotated, Literal
@@ -252,6 +253,7 @@ class AccommodationBooking(BookingBase):
     kind: Literal[BookingKind.ACCOMMODATION]
     check_in: date | None = None
     check_out: date | None = None
+    breakfast_included: bool = False
 
     @model_validator(mode="after")
     def validate_check_out(self) -> "AccommodationBooking":
@@ -312,7 +314,12 @@ class ConfirmedExpense(RequirementsSchema):
         return self
 
 
+SightseeingMinute = Annotated[int, Field(ge=0, le=1439, strict=True)]
+
+
 class TripPreferences(RequirementsSchema):
+    arrival_day_start_minute: SightseeingMinute | None = None
+    departure_day_end_minute: SightseeingMinute | None = None
     interests: list[TripText] = Field(default_factory=list)
     pace: Pace | None = None
     comfort: TripText | None = None
@@ -431,6 +438,48 @@ class InferredField(StrEnum):
     PREFERENCES = "preferences"
 
 
+def structure_hard_constraints(trip: TripRequirementsDraft) -> TripRequirementsDraft:
+    """Apply only literal, unambiguous constraints that match existing fields."""
+    terms = {value.strip().casefold().rstrip(".") for value in trip.hard_constraints}
+    if not terms:
+        return trip
+    values = trip.model_dump(by_alias=True)
+    accommodation = values["accommodation"]
+    if {"private room required", "private room only"} & terms:
+        if accommodation is None:
+            accommodation = values["accommodation"] = {}
+        if accommodation.get("room_type") in {None, "private"}:
+            accommodation.update(room_type="private", room_type_strength="required")
+    modes = [mode for mode in IntercityMode if mode != IntercityMode.NO_PREFERENCE
+             and mode.value.replace("_", " ") + " only" in terms]
+    transport = values["transport"]
+    if len(modes) == 1 and transport and transport["return_required"] is not None:
+        legs = transport["intercity"] or {}
+        sides = ("outbound", "return") if transport["return_required"] else ("outbound",)
+        if all(not legs.get(side) or legs[side]["mode"] in {modes[0], IntercityMode.NO_PREFERENCE} for side in sides):
+            for side in sides:
+                legs[side] = {"mode": modes[0], "strength": "required"}
+            transport["intercity"] = legs
+    return TripRequirementsDraft.model_validate(values)
+
+
+def unresolved_hard_constraints(trip: TripRequirementsDraft) -> list[str]:
+    """A text requirement is resolved only by an equivalent required field."""
+    accommodation = trip.accommodation
+    matched = set()
+    if accommodation and accommodation.room_type == "private" and accommodation.room_type_strength == "required":
+        matched.update({"private room required", "private room only"})
+    if trip.transport:
+        outbound = trip.transport.selected_mode(JourneyDirection.OUTBOUND)
+        returning = trip.transport.selected_mode(JourneyDirection.RETURN)
+        if (outbound and outbound.strength == "required"
+                and (trip.transport.return_required is False or (
+                    trip.transport.return_required and returning and returning.strength == "required"
+                    and returning.mode == outbound.mode))):
+            matched.add(outbound.mode.value.replace("_", " ") + " only")
+    return [value for value in trip.hard_constraints if value.strip().casefold().rstrip(".") not in matched]
+
+
 def confirm_trip_requirements(
     draft: TripRequirementsDraft, inferred_fields: tuple[InferredField, ...] = ()
 ) -> ConfirmedTripRequirements:
@@ -439,6 +488,67 @@ def confirm_trip_requirements(
     if pending:
         raise ValueError("unconfirmed requirement inferences: " + ", ".join(sorted(pending)))
     return ConfirmedTripRequirements.model_validate(draft.model_dump())
+
+
+def planning_review_fields(trip: TripRequirementsDraft, *, today: date | None = None) -> list[str]:
+    """Generation-only checks: old saved versions remain readable."""
+    today = today or datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+    missing = []
+    dates = trip.travel_dates
+    if isinstance(dates, ExactTravelDates) and dates.start_date < today:
+        missing.append("travel_dates")
+    elif isinstance(dates, MonthTravelDates) and date(dates.year, dates.month, monthrange(dates.year, dates.month)[1]) < today:
+        missing.append("travel_dates")
+    elif isinstance(dates, WindowTravelDates) and dates.latest_start < today:
+        missing.append("travel_dates")
+    transport = trip.transport
+    if not transport:
+        return missing
+    booked = {booking.direction for booking in trip.existing_bookings or []
+              if isinstance(booking, IntercityBooking)}
+    outbound = transport.selected_mode(JourneyDirection.OUTBOUND)
+    returning = transport.selected_mode(JourneyDirection.RETURN)
+    outbound_known = bool(outbound and outbound.mode != IntercityMode.NO_PREFERENCE)
+    if not outbound_known and JourneyDirection.OUTBOUND not in booked:
+        missing.append("transport.intercity.outbound.mode")
+    if transport.return_required and JourneyDirection.RETURN not in booked and (
+        (returning and returning.mode == IntercityMode.NO_PREFERENCE) or
+        (not returning and not outbound_known and JourneyDirection.OUTBOUND not in booked)
+    ):
+        missing.append("transport.intercity.return.mode")
+    return missing
+
+
+CLARIFICATION_QUESTIONS = {
+    "origin": "Which city are you leaving from?",
+    "destination": "Where would you like to go?",
+    "duration_days": "How many days will you travel?",
+    "travel_dates": "When would you like to travel? Please give upcoming dates.",
+    "travellers": "How many people are travelling?",
+    "budget": "What is your total group budget in rupees?",
+    "budget.amount": "What is your total group budget in rupees?",
+    "transport": "How would you like to travel, and do you need a return journey?",
+    "transport.return_required": "Will you need a return journey, or is this a one-way trip?",
+    "transport.intercity.outbound.mode": "How will you travel to the destination: train, bus, flight, your own car or taxi?",
+    "transport.intercity.return.mode": "How will you travel back?",
+    "transport.vehicle.use_locally": "Will you use your own car at the destination too?",
+    "existing_bookings": "Have you already booked any accommodation or transport?",
+    "accommodation.room_count": "How many rooms will your group need?",
+}
+
+
+def clarification_questions(fields: list[str]) -> str:
+    questions = []
+    for field in fields:
+        path = field.removeprefix("requirements.")
+        question = CLARIFICATION_QUESTIONS.get(path)
+        if question is None and path.startswith("travel_dates."):
+            question = CLARIFICATION_QUESTIONS["travel_dates"]
+        if question is None:
+            question = "Could you review the highlighted trip details or edit them directly?"
+        if question not in questions:
+            questions.append(question)
+    return " ".join(questions)
 
 
 class TripDraftCreate(RequirementsSchema):
@@ -496,6 +606,8 @@ class TransportRequirementsPatch(RequirementsSchema):
 
 
 class TripPreferencesPatch(RequirementsSchema):
+    arrival_day_start_minute: SightseeingMinute | None | MISSING = MISSING
+    departure_day_end_minute: SightseeingMinute | None | MISSING = MISSING
     interests: list[TripText] | MISSING = MISSING
     pace: Pace | None | MISSING = MISSING
     comfort: TripText | None | MISSING = MISSING

@@ -15,6 +15,10 @@ def save(db: Session, trip_id: UUID, result: GenerationResult) -> GenerationResu
     payload = result.model_dump(mode="json")
     if result.calculation_inputs is not None:
         payload["calculation_inputs"] = result.calculation_inputs.model_dump(mode="json")
+    if result.price_basis is not None:
+        payload["price_basis"] = result.price_basis.model_dump(mode="json")
+    if result.local_price_basis:
+        payload["local_price_basis"] = [item.model_dump(mode="json") for item in result.local_price_basis]
     if result.estimate_baseline:
         payload["estimate_baseline"] = {key: value.model_dump(mode="json")
                                         for key, value in result.estimate_baseline.items()}

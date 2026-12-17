@@ -48,7 +48,7 @@ function Leg({ leg, names, transit }: { leg: RouteLeg; names: Map<string, string
     <div>{names.get(leg.origin_id) ?? 'Previous stop'} → {names.get(leg.destination_id) ?? 'Next stop'}</div>
     <p>{[
       routeStatus[travel.status],
-      travel.profile === 'foot-walking' ? 'Walking' : transit ? 'Road proxy, not a public transport route' : 'Driving network',
+      travel.profile === 'foot-walking' ? 'Walking' : transit ? 'Road estimate' : 'Driving network',
       travel.distance_m !== null && (travel.distance_m / 1000).toLocaleString('en-IN', { maximumFractionDigits: 2 }) + ' km',
       travel.duration_s !== null && 'about ' + Math.ceil(travel.duration_s / 60) + ' min',
     ].filter(Boolean).join(' · ')}</p>
@@ -100,7 +100,7 @@ function ActivityRow({ activity, leg, number, selected, select, names, transit, 
         attraction.opens_minute !== null ? 'Opens ' + time(attraction.opens_minute) : '',
         attraction.closes_minute !== null ? 'Closes ' + time(attraction.closes_minute) : '',
       ].filter(Boolean).join(' · ')}</p>}
-      {leg && <><Leg leg={leg} names={names} transit={transit} /><p>{activity.end_minute - activity.start_minute} min scheduled, including time for delays</p></>}
+      {leg && <><Leg leg={leg} names={names} transit={transit} /><p>{activity.end_minute - activity.start_minute} min scheduled incl. buffer</p></>}
       {attraction && <Sources entries={evidence.filter(item => attraction.evidence_ids.includes(item.id))} />}
       {attraction && replace?.(attraction)}
     </div>
@@ -130,7 +130,7 @@ function ItineraryView({ result, id, save, busy, reload, stale, current, viewed,
     ? req.duration_days === 1 && req.transport?.return_required ? 'Arrival and departure day' : 'Arrival day'
     : item.number === req.duration_days && req.transport?.return_required ? 'Departure day' : 'Full day'
   const approximate = data.issues.some(issue => issue.code === 'route_unverified')
-  const warnings = [...new Set(data.issues.filter(issue => !['route_unverified', 'road_proxy'].includes(issue.code))
+  const warnings = [...new Set(data.issues.filter(issue => !['route_unverified', 'road_proxy', 'provisional_schedule'].includes(issue.code))
     .map(issue => /^[a-z_]+$/.test(issue.detail) ? 'Planning information incomplete for ' + readable(issue.detail).toLowerCase() + '.' : issue.detail))]
   const assumptions = [...new Set(data.budget.expenses.flatMap(item => item.assumptions))]
   const dates = req.travel_dates
@@ -183,6 +183,7 @@ function ItineraryView({ result, id, save, busy, reload, stale, current, viewed,
     {section === 'transport' && <TransportPanel id={id} snapshot={result} save={save} busy={busy} readOnly={readOnly} />}
     {section === 'itinerary' && <>
     {result.status === 'budget_incomplete' && <Notice>Some costs are unknown. The itinerary’s total cost is incomplete.</Notice>}
+    <p className="tab-disclaimer">Sightseeing and opening times should be checked before travel. {!(data.intercity ?? []).some(item => item.direction === 'outbound' && item.arrives_at) && 'Arrival-day sightseeing starts at ' + time(req.preferences.arrival_day_start_minute ?? 840) + ' (planned). '}{req.transport?.return_required && !(data.intercity ?? []).some(item => item.direction === 'return' && item.departs_at) && 'Last-day sightseeing ends by ' + time(req.preferences.departure_day_end_minute ?? (req.duration_days === 1 ? 1020 : 780)) + ' (planned). '}{data.local_modes.includes('public_transport') && 'Driving routes represent roads, not public transport schedules.'}</p>
     {!readOnly && <div className="itinerary-pace"><PaceChange key={result.version} id={id} snapshot={result} save={save} busy={busy} /></div>}
     {data.days.length > 0 && <nav className="day-picker" aria-label="Choose itinerary day">{data.days.map((item, index) =>
       <button type="button" className="day-choice" aria-pressed={item.number === day?.number} key={item.number} onClick={() => { setDayIndex(index); setSelected(null) }}>
@@ -199,7 +200,6 @@ function ItineraryView({ result, id, save, busy, reload, stale, current, viewed,
       <h2>Planning notes</h2>
       {data.accommodation && <p><strong>Accommodation</strong> {data.accommodation.name}{data.accommodation.address && ' · ' + data.accommodation.address}</p>}
       {approximate && <p>Some legs use approximate connections or have no verified route. Check transport before travelling.</p>}
-      {data.local_modes.includes('public_transport') && <p>Driving geometry is a road proxy when public transport is requested.</p>}
       {warnings.length > 0 && <ul>{warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}
       {assumptions.length > 0 && <details className="evidence"><summary>Budget assumptions</summary><ul>{assumptions.map(note => <li key={note}>{note}</li>)}</ul></details>}
       <Sources entries={data.evidence} heading="Itinerary sources" />

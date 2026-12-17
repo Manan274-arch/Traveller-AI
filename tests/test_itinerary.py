@@ -94,9 +94,14 @@ def test_own_car_uses_distance_without_multiplying_by_travellers(trip, research)
     trip = ConfirmedTripRequirements.model_validate(raw)
     research.road_routes = {ResearchKind.OUTBOUND: RouteResult(status="verified_network", profile="driving-car",
                                                              distance_m=100000, duration_s=5000)}
-    result = calculate_budget(trip, research, GenerationRequest(local_vehicle_km_per_day=10))
+    from src.schemas.itinerary import ItineraryDay, RouteLeg
+    leg = RouteLeg(origin_id="a", destination_id="b", travel=RouteResult(
+        status="verified_network", profile="driving-car", distance_m=30000), attribution=None)
+    day = ItineraryDay(number=1, date=None, theme="Fixture", activities=[], routes=[leg])
+    result = calculate_budget(trip, research, GenerationRequest(), itinerary_days=[day])
     assert result.expenses[1].low == 1000
     assert result.expenses[-2].low == 300
+    assert calculate_budget(trip, research, GenerationRequest(local_vehicle_km_per_day=10)).expenses[-2].low is None
 
 
 def test_confirmed_amount_replaces_estimate_even_when_budget_incomplete(trip, research):
@@ -156,19 +161,22 @@ def test_schedule_route_failure_and_generic_candidate_filter(trip, research):
                          calculate_budget(trip, research, GenerationRequest()))
     assert not any(issue.blocking for issue in itinerary.issues)
     assert itinerary.days[1].routes[0].travel.status == "straight_line_only"
-    assert len(itinerary.attraction_alternatives) == 1
+    assert any(item.kind == "visit" for day in (itinerary.days[0], itinerary.days[-1]) for item in day.activities)
+    assert not itinerary.attraction_alternatives
 
 
 def test_graph_repairs_invalid_ids_once_and_persists(trip, research, monkeypatch):
     monkeypatch.setattr(itinerary_workflow.ResearchExecutor, "execute", lambda *args: research)
     providers = Mock(attempts=[])
     providers.directions.side_effect = ProviderError(Operation.DIRECTIONS, "network_error")
+    from src.planning.budget import PlanningEstimates
     providers.structured.side_effect = [Composition(days=[["fabricated"], [], []], accommodation_id=None),
-                                        Composition(days=[[], ["1"], []], accommodation_id=None)]
+                                        Composition(days=[[], ["1"], []], accommodation_id=None),
+                                        PlanningEstimates(rates=[])]
     persist = Mock(side_effect=lambda result: result)
     result = itinerary_workflow.generate(trip, GenerationRequest(), providers, Mock(), persist)
     assert result.status == "budget_incomplete" and result.itinerary
-    assert providers.structured.call_count == 2 and persist.call_count == 1
+    assert providers.structured.call_count == 3 and persist.call_count == 1
 
 
 def test_graph_ambiguity_does_not_compose_or_persist(trip, research, monkeypatch):
@@ -234,9 +242,11 @@ def test_empty_full_day_rebalanced_and_routes_link_hotel_and_visits(trip, resear
 
     def directions(points, profile):
         assert profile == "foot-walking"
-        summary = {"distance": distance_m(*points) + 10, "duration": 300}
+        segments = [{"distance": distance_m(left, right) + 10, "duration": 300}
+                    for left, right in zip(points, points[1:])]
+        summary = {key: sum(item[key] for item in segments) for key in ("distance", "duration")}
         return DirectionsResponse.model_validate({"features": [{
-            "properties": {"summary": summary, "segments": [summary], "way_points": [0, 1]},
+            "properties": {"summary": summary, "segments": segments, "way_points": list(range(len(points)))},
             "geometry": {"type": "LineString", "coordinates": points},
         }]})
 
@@ -250,6 +260,9 @@ def test_empty_full_day_rebalanced_and_routes_link_hotel_and_visits(trip, resear
         ("hotel:fixture-hotel", visits[0]), (visits[0], visits[1]), (visits[1], "hotel:fixture-hotel"),
     ]
     assert all(item.travel.status == "verified_network" for item in middle.routes)
+    assert sum(len(call.args[0]) == 4 for call in providers.directions.call_args_list) == 1
+    assert providers.directions.call_count == 2  # One sightseeing batch and one additional light-day request.
+    assert [len(route.travel.geometry) for route in middle.routes] == [2, 2, 2]
     assert not any(item.blocking for item in itinerary.issues)
 
 
@@ -281,3 +294,139 @@ def test_single_private_room_consumes_applicable_nightly_category_rate(trip, res
     assert expense.assumptions
     rate.applicability.condition = "Budget hotels: shared dorm beds INR 500-1500 per night."
     assert calculate_budget(trip, research, GenerationRequest()).expenses[0].low is None
+
+
+def _scoped_price(claim, unit, low, high, **scope):
+    original = price(claim, unit, low, high, scope.get("mode"))
+    tag = "-".join(str(value) for value in scope.values())
+    return original.model_copy(update={"id": original.id + tag, "applicability": original.applicability.model_copy(update=scope)})
+
+
+def test_category_unit_season_and_tax_boundaries(trip, research):
+    from datetime import date
+
+    raw = trip.model_dump(by_alias=True)
+    raw["accommodation"].update(category="budget", room_type="private")
+    trip = ConfirmedTripRequirements.model_validate(raw)
+    claim = ClaimType.ACCOMMODATION_PRICE
+    eligible = _scoped_price(claim, "per_room_night", 500, 600, valid_from=date(2027, 2, 1),
+                             valid_to=date(2027, 2, 28), occupancy=1, taxes_included=False, breakfast_included=True,
+                             price_scope="category")
+    incompatible = _scoped_price(claim, "per_room_night", 8000, 9000, price_scope="category")
+    research.evidence.entities = [Entity(id="f", name="budget accommodation", destination="Jaipur", kind=ResearchKind.ACCOMMODATION),
+                                  Entity(id="premium", name="premium accommodation", destination="Jaipur", kind=ResearchKind.ACCOMMODATION)]
+    research.categories.category_rates = [eligible, incompatible.model_copy(update={"entity_id": "premium"}),
+                                          eligible.model_copy(update={"applicability": eligible.applicability.model_copy(
+                                              update={"valid_to": date(2027, 2, 1)})})]
+    expense = calculate_budget(trip, research, GenerationRequest()).expenses[0]
+    assert (expense.low, expense.high, expense.status) == (2000, 2400, "partial")
+    assert any("Taxes excluded" in note for note in expense.missing_inputs)
+    assert any("breakfast" in note for note in expense.assumptions)
+    for unit, lodging_type in (("per_property_night", "private"), ("per_bed_night", "shared")):
+        updated = trip.model_copy(update={"accommodation": trip.accommodation.model_copy(update={"room_type": lodging_type})})
+        research.categories.category_rates = [price(claim, unit, 500, 600)]
+        result = calculate_budget(updated, research, GenerationRequest())
+        assert result.expenses[0].low == (1000 if unit == "per_property_night" else 2000)
+
+
+def test_meal_basket_partial_complete_and_booked_breakfast(trip, research):
+    raw = trip.model_dump(by_alias=True)
+    raw["preferences"]["notes"] = ["Budget food"]
+    raw["existing_bookings"] = [{"kind": "accommodation", "id": uuid4(), "label": "Hotel",
+                                  "check_in": "2027-02-10", "check_out": "2027-02-12", "breakfast_included": True}]
+    trip = ConfirmedTripRequirements.model_validate(raw)
+    research.categories.food = [_scoped_price(ClaimType.FOOD_PRICE, "per_meal", 100, 150, meal="lunch", spending_style="budget"),
+                                _scoped_price(ClaimType.FOOD_PRICE, "per_traveller_day", 2000, 3000, spending_style="premium")]
+    result = calculate_budget(trip, research, GenerationRequest())
+    assert (result.expenses[-1].low, result.expenses[-1].high, result.expenses[-1].status) == (600, 900, "partial")
+    assert set(result.expenses[-1].missing_inputs) == {"Breakfast price unavailable.", "Dinner price unavailable."}
+    for meal, low, high in (("breakfast", 50, 60), ("dinner", 150, 200)):
+        research.categories.food.append(_scoped_price(ClaimType.FOOD_PRICE, "per_meal", low, high,
+                                                      meal=meal, spending_style="budget"))
+    expense = calculate_budget(trip, research, GenerationRequest()).expenses[-1]
+    assert (expense.low, expense.high, expense.status) == (1600, 2220, "estimated")
+    assert any("Excluded 2 breakfasts" in note for note in expense.assumptions)
+
+
+def test_group_fare_stays_one_group_and_unknown_return_remains_unknown(trip, research):
+    trip = trip.model_copy(update={"transport": trip.transport.model_copy(update={"return_required": True})})
+    fare = _scoped_price(ClaimType.INTERCITY_PRICE, "per_group_direction", 400, 500,
+                         mode="train", occupancy=2, origin="Delhi")
+    research.categories.intercity = {ResearchKind.OUTBOUND: IntercityEvidence(fares=[fare]),
+                                     ResearchKind.RETURN: IntercityEvidence(fares=[fare])}
+    result = calculate_budget(trip, research, GenerationRequest())
+    assert (result.expenses[1].low, result.expenses[2].low) == (400, None)
+    assert not result.complete
+    result = calculate_budget(trip.model_copy(update={"travellers": 3}), research, GenerationRequest())
+    assert result.expenses[1].low is None
+
+
+def test_local_service_and_capacity(trip, research):
+    from src.research.evidence import PackageConditions
+
+    trip = trip.model_copy(update={"transport": trip.transport.model_copy(update={"local_modes": ["public_transport"]})})
+    metro = _scoped_price(ClaimType.LOCAL_PRICE, "per_ride", 10, 30, local_mode="metro")
+    research.categories.local_transport = [metro.model_copy(update={"calculation_ready": False})]
+    assert calculate_budget(trip, research, GenerationRequest(local_rides_per_traveller_per_day=2)).expenses[-2].low is None
+    request = GenerationRequest(local_public_transport_service="metro", local_rides_per_traveller_per_day=2)
+    assert calculate_budget(trip, research, request).expenses[-2].low == 120
+    trip = trip.model_copy(update={"transport": trip.transport.model_copy(update={"local_modes": ["hired_taxi"]})})
+    taxi = _scoped_price(ClaimType.LOCAL_PRICE, "per_vehicle_ride", 100, 120, local_mode="taxi")
+    research.categories.local_transport = [taxi.model_copy(update={"package": PackageConditions(capacity=1)})]
+    request = GenerationRequest(local_vehicle_rides_per_day=2)
+    assert calculate_budget(trip, research, request).expenses[-2].low is None
+    result = calculate_budget(trip, research, request.model_copy(update={"local_vehicle_count": 2}))
+    assert (result.expenses[-2].low, result.expenses[-2].high) == (1200, 1440)
+
+
+def test_researched_fuel_partial_routes_and_toll_scope(trip, research):
+    from datetime import timedelta
+
+    raw = trip.model_dump(by_alias=True)
+    raw["transport"] = {"return_required": True,
+                        "intercity": {"outbound": {"mode": "own_car"}, "return": {"mode": "own_car"}},
+                        "vehicle": {"use_locally": False, "fuel_type": "petrol", "mileage_km_per_litre": "12.5", "parking_inr": 0}}
+    trip = ConfirmedTripRequirements.model_validate(raw)
+    today = datetime.now(UTC).date()
+    fuel = _scoped_price(ClaimType.FUEL_PRICE, "per_litre", 100, 110, fuel_type="petrol",
+                         valid_from=today, valid_to=today + timedelta(days=10))
+    toll = _scoped_price(ClaimType.TOLL_PRICE, "per_vehicle_direction", 80, 100,
+                         origin="Delhi", mode="own_car", toll_scope="one_way_route")
+    research.evidence.evidence = [fuel, toll]
+    research.road_routes = {
+        ResearchKind.OUTBOUND: RouteResult(status="verified_network", profile="driving-car", distance_m=100000),
+        ResearchKind.RETURN: RouteResult(status="straight_line_only", profile="driving-car", distance_m=80000),
+    }
+    result = calculate_budget(trip, research, GenerationRequest())
+    assert (result.expenses[1].low, result.expenses[1].high) == (880, 980)
+    assert result.expenses[2].low is None
+    research.evidence.evidence = [fuel.model_copy(update={"unit": "per_tank"}), toll]
+    result = calculate_budget(trip, research, GenerationRequest())
+    assert result.expenses[1].low == 80 and result.expenses[1].status == "partial"
+    roundtrip = toll.model_copy(update={"unit": "per_vehicle_round_trip",
+                                        "applicability": toll.applicability.model_copy(update={"toll_scope": "round_trip_route"})})
+    research.evidence.evidence = [fuel, toll, roundtrip]
+    result = calculate_budget(trip, research, GenerationRequest())
+    assert (result.expenses[1].low, result.expenses[2].low) == (880, None)
+
+
+def test_disjoint_peer_estimates_remain_unknown(trip, research):
+    research.categories.food = [price(ClaimType.FOOD_PRICE, "per_traveller_day", 100, 200),
+                                price(ClaimType.FOOD_PRICE, "per_traveller_day", 800, 1000)]
+    expense = calculate_budget(trip, research, GenerationRequest()).expenses[-1]
+    assert expense.status == "unknown"
+    assert any("disagree" in note for note in expense.assumptions)
+
+
+def test_allocation_conflict_is_separate_from_contingency(trip, research):
+    raw = trip.model_dump(by_alias=True)
+    raw["accommodation"] = {"stay_nights": 0}
+    raw["confirmed_expenses"] = [
+        {"id": uuid4(), "category": "food", "component": "food", "amount": "9200", "coverage": "full"},
+        {"id": uuid4(), "category": "intercity_transport", "component": "outbound_intercity",
+         "amount": "100", "coverage": "full", "direction": "outbound"},
+    ]
+    result = calculate_budget(ConfirmedTripRequirements.model_validate(raw), research, GenerationRequest())
+    assert result.complete and result.uses_contingency and result.assessment == "within_budget"
+    assert result.allocation_conflicts == ["food"]
+    assert result.planned_spending + result.reserved_budget == result.total

@@ -1,0 +1,602 @@
+[
+  {
+    "case": "train",
+    "outcome": "budget_incomplete",
+    "applicable_fares": 0,
+    "unsupported_fares": 0,
+    "ready_prices": 2,
+    "expenses": {
+      "accommodation": {
+        "status": "estimated",
+        "low": "3600.00",
+        "high": "5400.00"
+      },
+      "outbound_intercity": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "return_intercity": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "local_transport": {
+        "status": "estimated",
+        "low": "160.00",
+        "high": "480.00"
+      },
+      "food": {
+        "status": "estimated",
+        "low": "1600.00",
+        "high": "2800.00"
+      }
+    },
+    "stay": "Sample Hotel",
+    "visit_days": [
+      [],
+      [
+        "Hill Garden",
+        "Lotus Garden"
+      ],
+      [
+        "River Garden",
+        "Spice Garden"
+      ],
+      []
+    ],
+    "candidate_details": 0,
+    "calls": {
+      "ors_geocode": 1,
+      "geoapify": 2,
+      "tavily": 10,
+      "wikivoyage": 1,
+      "groq": 2,
+      "ors_directions": 6
+    }
+  },
+  {
+    "case": "bus",
+    "outcome": "budget_incomplete",
+    "applicable_fares": 0,
+    "unsupported_fares": 0,
+    "ready_prices": 2,
+    "expenses": {
+      "accommodation": {
+        "status": "estimated",
+        "low": "2400.00",
+        "high": "3600.00"
+      },
+      "outbound_intercity": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "return_intercity": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "local_transport": {
+        "status": "estimated",
+        "low": "120.00",
+        "high": "360.00"
+      },
+      "food": {
+        "status": "estimated",
+        "low": "1200.00",
+        "high": "2100.00"
+      }
+    },
+    "stay": "Sample Hotel",
+    "visit_days": [
+      [
+        "Lotus Garden"
+      ],
+      [
+        "Hill Garden",
+        "River Garden"
+      ],
+      []
+    ],
+    "candidate_details": 0,
+    "calls": {
+      "ors_geocode": 1,
+      "geoapify": 2,
+      "tavily": 10,
+      "wikivoyage": 1,
+      "groq": 2,
+      "ors_directions": 5
+    }
+  },
+  {
+    "case": "flight",
+    "outcome": "budget_incomplete",
+    "applicable_fares": 0,
+    "unsupported_fares": 0,
+    "ready_prices": 2,
+    "expenses": {
+      "accommodation": {
+        "status": "estimated",
+        "low": "32000.00",
+        "high": "34000.00"
+      },
+      "outbound_intercity": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "return_intercity": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "local_transport": {
+        "status": "estimated",
+        "low": "100.00",
+        "high": "300.00"
+      },
+      "food": {
+        "status": "estimated",
+        "low": "1000.00",
+        "high": "1750.00"
+      }
+    },
+    "stay": "Sample Hotel",
+    "visit_days": [
+      [],
+      [
+        "Hill Garden",
+        "Lotus Garden"
+      ],
+      [
+        "River Garden",
+        "Market Garden"
+      ],
+      [
+        "Spice Garden",
+        "Stone Garden"
+      ],
+      []
+    ],
+    "candidate_details": 0,
+    "calls": {
+      "ors_geocode": 1,
+      "geoapify": 2,
+      "tavily": 10,
+      "wikivoyage": 1,
+      "groq": 2,
+      "ors_directions": 9
+    }
+  },
+  {
+    "case": "car",
+    "outcome": "budget_incomplete",
+    "applicable_fares": 0,
+    "unsupported_fares": 0,
+    "ready_prices": 2,
+    "expenses": {
+      "accommodation": {
+        "status": "estimated",
+        "low": "32000.00",
+        "high": "34000.00"
+      },
+      "outbound_intercity": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "return_intercity": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "local_transport": {
+        "status": "estimated",
+        "low": "180.00",
+        "high": "540.00"
+      },
+      "food": {
+        "status": "estimated",
+        "low": "1800.00",
+        "high": "3150.00"
+      }
+    },
+    "stay": "Sample Hotel",
+    "visit_days": [
+      [
+        "Lotus Garden"
+      ],
+      [
+        "Hill Garden",
+        "River Garden"
+      ],
+      []
+    ],
+    "candidate_details": 0,
+    "calls": {
+      "ors_geocode": 2,
+      "geoapify": 2,
+      "tavily": 10,
+      "wikivoyage": 1,
+      "groq": 2,
+      "ors_directions": 7
+    }
+  },
+  {
+    "case": "one_way",
+    "outcome": "budget_incomplete",
+    "applicable_fares": 0,
+    "unsupported_fares": 0,
+    "ready_prices": 2,
+    "expenses": {
+      "accommodation": {
+        "status": "estimated",
+        "low": "1200.00",
+        "high": "1800.00"
+      },
+      "outbound_intercity": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "return_intercity": {
+        "status": "not_applicable",
+        "low": "0",
+        "high": "0"
+      },
+      "local_transport": {
+        "status": "estimated",
+        "low": "40.00",
+        "high": "120.00"
+      },
+      "food": {
+        "status": "estimated",
+        "low": "400.00",
+        "high": "700.00"
+      }
+    },
+    "stay": "Sample Hotel",
+    "visit_days": [
+      [
+        "Lotus Garden"
+      ],
+      [
+        "Hill Garden",
+        "River Garden"
+      ]
+    ],
+    "candidate_details": 0,
+    "calls": {
+      "ors_geocode": 1,
+      "geoapify": 2,
+      "tavily": 10,
+      "wikivoyage": 1,
+      "groq": 2,
+      "ors_directions": 4
+    }
+  },
+  {
+    "case": "long",
+    "outcome": "budget_incomplete",
+    "applicable_fares": 0,
+    "unsupported_fares": 0,
+    "ready_prices": 2,
+    "expenses": {
+      "accommodation": {
+        "status": "estimated",
+        "low": "19200.00",
+        "high": "28800.00"
+      },
+      "outbound_intercity": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "return_intercity": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "local_transport": {
+        "status": "estimated",
+        "low": "720.00",
+        "high": "2160.00"
+      },
+      "food": {
+        "status": "estimated",
+        "low": "7200.00",
+        "high": "12600.00"
+      }
+    },
+    "stay": "Sample Hotel",
+    "visit_days": [
+      [],
+      [
+        "Hill Garden",
+        "Lotus Garden"
+      ],
+      [
+        "River Garden",
+        "Silk Garden"
+      ],
+      [
+        "Spice Garden",
+        "Lake Garden"
+      ],
+      [
+        "Market Garden",
+        "Fern Garden"
+      ],
+      [
+        "Stone Garden",
+        "Rose Garden"
+      ],
+      [
+        "Bell Garden"
+      ],
+      [
+        "Palm Garden"
+      ],
+      []
+    ],
+    "candidate_details": 0,
+    "calls": {
+      "ors_geocode": 1,
+      "geoapify": 2,
+      "tavily": 10,
+      "wikivoyage": 1,
+      "groq": 2,
+      "ors_directions": 12
+    }
+  },
+  {
+    "case": "booked",
+    "outcome": "budget_incomplete",
+    "applicable_fares": 0,
+    "unsupported_fares": 0,
+    "ready_prices": 2,
+    "expenses": {
+      "accommodation": {
+        "status": "partial",
+        "low": null,
+        "high": null
+      },
+      "outbound_intercity": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "return_intercity": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "local_transport": {
+        "status": "estimated",
+        "low": "120.00",
+        "high": "360.00"
+      },
+      "food": {
+        "status": "estimated",
+        "low": "1200.00",
+        "high": "2100.00"
+      }
+    },
+    "stay": "Sample Hotel",
+    "visit_days": [
+      [
+        "Lotus Garden"
+      ],
+      [
+        "Hill Garden",
+        "River Garden"
+      ],
+      []
+    ],
+    "candidate_details": 0,
+    "calls": {
+      "ors_geocode": 1,
+      "geoapify": 2,
+      "tavily": 10,
+      "wikivoyage": 1,
+      "groq": 2,
+      "ors_directions": 5
+    }
+  },
+  {
+    "case": "mixed",
+    "outcome": "budget_incomplete",
+    "applicable_fares": 0,
+    "unsupported_fares": 0,
+    "ready_prices": 2,
+    "expenses": {
+      "accommodation": {
+        "status": "estimated",
+        "low": "2400.00",
+        "high": "3600.00"
+      },
+      "outbound_intercity": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "return_intercity": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "local_transport": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "food": {
+        "status": "estimated",
+        "low": "1200.00",
+        "high": "2100.00"
+      }
+    },
+    "stay": "Sample Hotel",
+    "visit_days": [
+      [
+        "Lotus Garden"
+      ],
+      [
+        "Hill Garden",
+        "River Garden"
+      ],
+      []
+    ],
+    "candidate_details": 0,
+    "calls": {
+      "ors_geocode": 1,
+      "geoapify": 2,
+      "tavily": 10,
+      "wikivoyage": 1,
+      "groq": 2,
+      "ors_directions": 5
+    }
+  },
+  {
+    "case": "constraint",
+    "outcome": "generation_failed",
+    "applicable_fares": 0,
+    "unsupported_fares": 0,
+    "ready_prices": 2,
+    "expenses": {},
+    "stay": null,
+    "visit_days": [],
+    "candidate_details": 0,
+    "calls": {
+      "ors_geocode": 1,
+      "geoapify": 2,
+      "tavily": 10,
+      "wikivoyage": 1,
+      "groq": 2,
+      "ors_directions": 5
+    }
+  },
+  {
+    "case": "ambiguous",
+    "outcome": "clarification_required",
+    "applicable_fares": 0,
+    "unsupported_fares": 0,
+    "ready_prices": 0,
+    "expenses": {},
+    "stay": null,
+    "visit_days": [],
+    "candidate_details": 0,
+    "calls": {
+      "ors_geocode": 1
+    }
+  },
+  {
+    "case": "contradictory",
+    "outcome": "budget_incomplete",
+    "applicable_fares": 0,
+    "unsupported_fares": 0,
+    "ready_prices": 3,
+    "expenses": {
+      "accommodation": {
+        "status": "estimated",
+        "low": "2400.00",
+        "high": "3600.00"
+      },
+      "outbound_intercity": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "return_intercity": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "local_transport": {
+        "status": "estimated",
+        "low": "120.00",
+        "high": "360.00"
+      },
+      "food": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      }
+    },
+    "stay": "Sample Hotel",
+    "visit_days": [
+      [
+        "Lotus Garden"
+      ],
+      [
+        "Hill Garden",
+        "River Garden"
+      ],
+      []
+    ],
+    "candidate_details": 0,
+    "calls": {
+      "ors_geocode": 1,
+      "geoapify": 2,
+      "tavily": 10,
+      "wikivoyage": 1,
+      "groq": 2,
+      "ors_directions": 5
+    }
+  },
+  {
+    "case": "outage",
+    "outcome": "budget_incomplete",
+    "applicable_fares": 0,
+    "unsupported_fares": 0,
+    "ready_prices": 0,
+    "expenses": {
+      "accommodation": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "outbound_intercity": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "return_intercity": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "local_transport": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      },
+      "food": {
+        "status": "unknown",
+        "low": null,
+        "high": null
+      }
+    },
+    "stay": "Sample Hotel",
+    "visit_days": [
+      [
+        "Lotus Garden"
+      ],
+      [
+        "Hill Garden",
+        "River Garden"
+      ],
+      []
+    ],
+    "candidate_details": 0,
+    "calls": {
+      "ors_geocode": 1,
+      "geoapify": 2,
+      "tavily": 10,
+      "wikivoyage": 1,
+      "groq": 2,
+      "ors_directions": 5
+    }
+  }
+]

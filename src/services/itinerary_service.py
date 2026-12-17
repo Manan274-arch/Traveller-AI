@@ -15,8 +15,8 @@ from src.core.config import ProviderSettings
 from src.core.exceptions import TripStateConflictError
 from src.planning.budget import calculate_budget
 from src.research.executor import ResearchResult
-from src.schemas.itinerary import GenerationRequest, GenerationResult, Issue
-from src.schemas.trip import TripConfirmedResponse
+from src.schemas.itinerary import GenerationRequest, GenerationResult, Issue, LocalUsage
+from src.schemas.trip import TripConfirmedResponse, unresolved_hard_constraints, planning_review_fields, clarification_questions
 from src.services.trip_service import get_trip
 from src.tools.providers import Providers
 
@@ -39,6 +39,16 @@ def generate_trip(db: Session, trip_id: UUID, request: GenerationRequest, *,
             raise
         return GenerationResult(status="generation_failed", issues=[
             Issue(code="itinerary_schema_unavailable", detail="The itinerary migration is required.", blocking=True)
+        ])
+    review = planning_review_fields(trip.requirements)
+    if review:
+        return GenerationResult(status="generation_failed", issues=[
+            Issue(code="requirements_need_review", detail=clarification_questions(review), blocking=True)
+        ])
+    if unresolved_hard_constraints(trip.requirements):
+        return GenerationResult(status="generation_failed", issues=[
+            Issue(code="constraints_need_review", detail="Review unresolved must-haves in trip requirements before generating.",
+                  blocking=True)
         ])
     intercity = trip.requirements.transport.intercity
     if (not request.one_ticket_per_traveller and not trip.requirements.existing_bookings and intercity
@@ -64,9 +74,21 @@ def generate_trip(db: Session, trip_id: UUID, request: GenerationRequest, *,
     try:
         with QuotaStore(quota_sessions).run() as meter, httpx.Client(follow_redirects=False) as client:
             config = provider_settings or ProviderSettings()
-            return generate(trip.requirements, request, Providers(client, config, meter),
-                            ResearchStore(quota_sessions, retention_enabled=config.research_retention_enabled), persist, progress=progress)
-    except RunQuotaError:
+            result = generate(trip.requirements, request, Providers(client, config, meter),
+                              ResearchStore(quota_sessions, retention_enabled=config.research_retention_enabled), persist, progress=progress)
+            if result.status == "clarification_required" and result.destination_resolution:
+                # The user is continuing one trip attempt, not asking for a second itinerary.
+                # Only release its admission slot; actual provider credits remain charged.
+                meter.return_slot_for_clarification = True
+                result.local_usage = LocalUsage.model_validate(request.model_dump(include=set(LocalUsage.model_fields)))
+            return result
+    except RunQuotaError as exc:
+        diagnostic = exc.diagnostics
+        if diagnostic.get("counter") == "concurrent_generation":
+            message = "Another request is still running. Wait for it to finish, then try again. Interrupted runs expire after ten minutes."
+        else:
+            message = (f"Today's generation limit has been reached ({diagnostic.get('used')}/{diagnostic.get('limit')}). "
+                       "Try again after 5:30 AM IST. Your trip is saved.")
         return GenerationResult(status="generation_failed", issues=[
-            Issue(code="run_quota_exhausted", detail="A generation slot is unavailable.", blocking=True)
+            Issue(code="run_quota_exhausted", detail=message, blocking=True)
         ])

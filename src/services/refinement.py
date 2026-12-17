@@ -13,17 +13,17 @@ from db.repositories.research_store import ResearchStore
 from db.session import SessionLocal
 from src.core.config import ProviderSettings
 from src.core.exceptions import TripRequirementsValidationError, TripStateConflictError
-from src.planning.budget import calculate_budget
+from src.planning.budget import calculate_budget, compatible_planning_rates, planning_rate_keys
 from src.planning.schedule import Composition, _window, schedule, validate
-from src.research.evidence import ResearchKind
-from src.research.executor import AccommodationCandidate, ResearchResult, more_accommodation
-from src.schemas.itinerary import Candidates, GenerationRequest, GenerationResult
+from src.research.evidence import ClaimType, EvidencePool, ResearchKind
+from src.research.executor import AccommodationCandidate, IntercityEvidence, ResearchCategories, ResearchResult, food_style, more_accommodation, requested_class
+from src.schemas.itinerary import Candidates, GenerationRequest, GenerationResult, LocalUsage
 from src.schemas.refinement import (
     AccommodationReplacement, Allocation, AttractionReplacement, DaySchedule, DurationChange, Expenses,
-    LocalTransport, PaceChange, Refinement, RefinementResult, RequirementsChange, Vehicle,
+    LocalTransport, LocalUsageChange, PaceChange, Refinement, RefinementResult, RequirementsChange, Vehicle,
 )
 from src.schemas.trip import (
-    ExpenseComponent, TripDraftUpdate, TripStatus, apply_trip_requirements_patch, confirm_trip_requirements,
+    ExpenseComponent, JourneyDirection, TripDraftUpdate, TripStatus, apply_trip_requirements_patch, confirm_trip_requirements,
 )
 from src.services import trip_service
 from src.tools.providers import Providers
@@ -152,12 +152,16 @@ def refine(db: Session, trip_id, owner, action: Refinement, *, progress=lambda s
     request = current.calculation_inputs or GenerationRequest()
     if isinstance(action, Allocation):
         request = request.model_copy(update={"allocations": action.allocations})
+    if isinstance(action, LocalUsageChange):
+        request = request.model_copy(update=action.usage.model_dump())
     reschedule = isinstance(action, (AttractionReplacement, AccommodationReplacement, DaySchedule))
     reschedule |= updated != plan.requirements and isinstance(action, (PaceChange, LocalTransport, DurationChange))
     baseline = current.estimate_baseline or {
-        e.component: e for e in plan.budget.expenses if e.status == "estimated"
+        e.component: e for e in plan.budget.expenses if e.status == "estimated" or (e.status == "partial" and e.confirmed == 0 and e.low is not None)
     }
     carried = dict(baseline)
+    if isinstance(action, LocalUsageChange):
+        carried.pop(ExpenseComponent.LOCAL_TRANSPORT, None)
     if isinstance(action, LocalTransport) and updated.transport.local_modes != plan.requirements.transport.local_modes:
         carried.pop(ExpenseComponent.LOCAL_TRANSPORT, None)
     if isinstance(action, Vehicle) and updated != plan.requirements:
@@ -169,7 +173,7 @@ def refine(db: Session, trip_id, owner, action: Refinement, *, progress=lambda s
     if isinstance(action, DurationChange) and updated != plan.requirements:
         for key in (ExpenseComponent.ACCOMMODATION, ExpenseComponent.LOCAL_TRANSPORT, ExpenseComponent.FOOD):
             estimate = carried.pop(key, None)
-            if not estimate or estimate.low is None or estimate.high is None:
+            if not estimate or estimate.low is None or estimate.high is None or estimate.evidence_ids:
                 continue
             old_days = plan.requirements.duration_days
             new_days = updated.duration_days
@@ -183,16 +187,61 @@ def refine(db: Session, trip_id, owner, action: Refinement, *, progress=lambda s
                     "high": (estimate.high * multiplier).quantize(Decimal("0.01"), rounding=ROUND_CEILING),
                     "assumptions": [*estimate.assumptions, "Scaled the previous indicative estimate for the new duration."],
                 })
-    research = ResearchResult(destination_context=plan.destination, road_routes={
+    local_price_basis = (current.local_price_basis
+                         if updated.transport.local_modes == plan.requirements.transport.local_modes else [])
+    price_basis = current.price_basis or EvidencePool()
+    if (updated.origin != plan.requirements.origin or updated.destination != plan.requirements.destination
+            or updated.travel_dates != plan.requirements.travel_dates):
+        price_basis = EvidencePool()
+        local_price_basis = []
+    entities = {row.id: row.kind for row in price_basis.entities}
+    categories = ResearchCategories(
+        local_transport=local_price_basis,
+        category_rates=[row for row in price_basis.evidence if row.claim == ClaimType.ACCOMMODATION_PRICE],
+        food=[row for row in price_basis.evidence if row.claim == ClaimType.FOOD_PRICE],
+        intercity={kind: IntercityEvidence(
+            fares=[row for row in price_basis.evidence if row.claim == ClaimType.INTERCITY_PRICE
+                   and entities.get(row.entity_id) == kind])
+            for kind in (ResearchKind.OUTBOUND, ResearchKind.RETURN)},
+    )
+    research = ResearchResult(destination_context=plan.destination, evidence=price_basis,
+                              categories=categories, road_routes={
         ResearchKind.OUTBOUND if j.direction == "outbound" else ResearchKind.RETURN: j.road_route
         for j in plan.intercity if j.road_route
     })
+    rates = compatible_planning_rates(plan.planning_rates, planning_rate_keys(updated, request))
+    scope_changed = (
+        updated.origin != plan.requirements.origin or updated.destination != plan.requirements.destination
+        or updated.travel_dates != plan.requirements.travel_dates
+    )
+    if scope_changed:
+        rates = []
+    elif updated.accommodation and plan.requirements.accommodation and (
+        updated.accommodation.category != plan.requirements.accommodation.category
+        or updated.accommodation.room_type != plan.requirements.accommodation.room_type
+    ):
+        rates = [rate for rate in rates if rate.component != ExpenseComponent.ACCOMMODATION]
+    for direction, component in (
+        (JourneyDirection.OUTBOUND, ExpenseComponent.OUTBOUND_INTERCITY),
+        (JourneyDirection.RETURN, ExpenseComponent.RETURN_INTERCITY),
+    ):
+        if (updated.transport.selected_mode(direction) != plan.requirements.transport.selected_mode(direction)
+                or requested_class(updated) != requested_class(plan.requirements)):
+            rates = [rate for rate in rates if rate.component != component]
+    if (food_style(updated) != food_style(plan.requirements)
+            or updated.preferences.notes != plan.requirements.preferences.notes
+            or updated.preferences.comfort != plan.requirements.preferences.comfort):
+        rates = [rate for rate in rates if rate.component != ExpenseComponent.FOOD]
+    for component, expense in list(carried.items()):
+        if expense.planning_rates:
+            if not all(rate in rates for rate in expense.planning_rates) or updated != plan.requirements:
+                carried.pop(component)
     progress("budget_calculation")
     try:
-        budget = calculate_budget(updated, research, request, carried=carried)
+        budget = calculate_budget(updated, research, request, carried=carried, itinerary_days=plan.days, planning_rates=rates)
     except ValueError:
         raise TripStateConflictError("Allocations must match planned spending in paise.") from None
-    next_plan = plan.model_copy(update={"requirements": updated, "budget": budget})
+    next_plan = plan.model_copy(update={"requirements": updated, "budget": budget, "planning_rates": rates})
     usage = {}
     if reschedule:
         progress("routing_and_scheduling")
@@ -200,6 +249,11 @@ def refine(db: Session, trip_id, owner, action: Refinement, *, progress=lambda s
             with QuotaStore(SessionLocal).run(refinement=True) as meter, httpx.Client() as client:
                 providers = Providers(client, ProviderSettings(), meter)
                 next_plan = _reschedule(next_plan, research, action, discovered, providers)
+                if (updated.transport.vehicle and updated.transport.vehicle.use_locally
+                        and [day.routes for day in next_plan.days] != [day.routes for day in plan.days]):
+                    carried.pop(ExpenseComponent.LOCAL_TRANSPORT, None)
+                    next_plan.budget = calculate_budget(updated, research, request, carried=carried,
+                                                        itinerary_days=next_plan.days, planning_rates=rates)
                 for operation, seconds, _, _ in providers.attempts:
                     row = usage.setdefault(operation.value, {"requests": 0, "seconds": 0.0})
                     row["requests"] += 1
@@ -213,10 +267,12 @@ def refine(db: Session, trip_id, owner, action: Refinement, *, progress=lambda s
         return RefinementResult(status="clarification_required", detail="The requested change cannot fit the trip schedule.")
     if next_plan == plan and request == (current.calculation_inputs or GenerationRequest()):
         return RefinementResult(status="unchanged", result=current)
-    baseline = {**carried, **{e.component: e for e in next_plan.budget.expenses if e.status == "estimated"}}
+    baseline = {**carried, **{e.component: e for e in next_plan.budget.expenses if e.status == "estimated" or (e.status == "partial" and e.confirmed == 0 and e.low is not None)}}
     result = GenerationResult(
         status="generated" if next_plan.budget.complete else "budget_incomplete", itinerary=next_plan,
-        calculation_inputs=request, estimate_baseline=baseline, usage=usage, latency_seconds=perf_counter()-started,
+        calculation_inputs=request, price_basis=price_basis, estimate_baseline=baseline, usage=usage, latency_seconds=perf_counter()-started,
+        local_usage=LocalUsage.model_validate(request.model_dump(include=set(LocalUsage.model_fields))),
+        local_price_basis=local_price_basis,
     )
     progress("persistence")
     with db.begin():

@@ -24,7 +24,8 @@ RequirementField = Literal[
     "transport.vehicle.fuel_type", "transport.vehicle.mileage_km_per_litre",
     "transport.vehicle.fuel_price_inr_per_litre", "transport.vehicle.use_locally",
     "accommodation.category", "accommodation.room_type", "accommodation.room_count", "accommodation.stay_nights",
-    "preferences.interests", "preferences.pace", "hard_constraints", "existing_bookings",
+    "preferences.interests", "preferences.pace", "preferences.arrival_day_start_minute",
+    "preferences.departure_day_end_minute", "hard_constraints", "existing_bookings",
 ]
 
 
@@ -71,6 +72,9 @@ def interpret(text: str, current: dict, itinerary: dict | None = None) -> Interp
             "Record an explicit room quantity in accommodation.room_count as an integer, separately from room type. "
             "For example, one private room supplies room_count 1 and room_type private. "
             "Do not infer the room count from traveller count or room type alone. "
+            "For explicit available sightseeing times only, set preferences.arrival_day_start_minute or "
+            "preferences.departure_day_end_minute as minutes after local midnight (e.g. 10:30 is 630). "
+            "Do not infer available sightseeing times from flight times or hotel checkout times. "
             f"travel_dates.precision accepts only {DATE_PRECISIONS}. "
             "Use exact for a single specified start day, with travel_dates.start_date in YYYY-MM-DD format. "
             "Use month for a month and year without a start day, with integer travel_dates.month and travel_dates.year. "

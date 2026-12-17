@@ -136,8 +136,13 @@ def clarify_destination(
             raise HTTPException(422, "Select one of the candidate locations.")
         selected = candidates[choice.candidate_index]
         trip = trip_service._require_trip(db, trip_id, owner=owner, for_update=True)
-        if trip.destination != outcome.get("destination_query"):
-            raise HTTPException(409, "The trip destination has changed since this run.")
+        if trip.status != "confirmed":
+            raise HTTPException(409, "Your requirements changed. Review the trip before continuing.")
+        location_field = outcome.get("location_field") or "destination"
+        if location_field not in {"origin", "destination"}:
+            raise HTTPException(409, "This location can no longer be selected.")
+        if trip_service._read_requirements(trip).get(location_field) != outcome.get("destination_query"):
+            raise HTTPException(409, "The trip location has changed since this run.")
         names = [selected["city"], selected["region"]]
         if sum(normalized(item["region"]) == normalized(selected["region"]) for item in candidates) > 1:
             if not selected.get("county") or sum(
@@ -152,5 +157,5 @@ def clarify_destination(
         if not public_city_name(destination):
             raise HTTPException(422, "Provide a supported city, region and optional district.")
         return trip_service._apply_update(
-            db, trip, TripDraftUpdate.model_validate({"requirements": {"destination": destination}}),
+            db, trip, TripDraftUpdate.model_validate({"requirements": {location_field: destination}}),
         )
