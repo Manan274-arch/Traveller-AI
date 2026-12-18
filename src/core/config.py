@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     app_name: str = "Traveller AI"
     app_version: str = "0.1.0"
     debug: bool = False
+    serve_frontend: bool = False
     session_cookie_secure: bool = True
     daily_generation_limit: int = Field(default=4, ge=1)
     api_prefix: str = "/api/v1"

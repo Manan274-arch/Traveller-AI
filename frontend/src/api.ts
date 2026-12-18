@@ -1,6 +1,6 @@
 import type { LocalUsage, Category, ConfirmedExpense, ItineraryResult, Message, Property, RefinementResult, VehicleCosts, VersionSummary, WorkspaceRefinement, RequirementsPatch, Run, Trip, TripPage, Turn } from './contracts'
 
-const base = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '') + '/api/v1'
+const base = (import.meta.env.DEV ? (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '') : '') + '/api/v1'
 
 export type FieldIssue = { loc?: (string | number)[]; msg?: string; type?: string }
 

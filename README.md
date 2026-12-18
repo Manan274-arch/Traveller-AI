@@ -97,7 +97,7 @@ Keep backend credentials in the root `.env` for development or in the backend ho
 | `TEST_DATABASE_URL` | Dedicated PostgreSQL test URL. The suite creates and drops its own schemas. |
 | `TRAVELLER_TEST_CHROME` | Optional Chrome executable path for the real-browser fixture test. |
 | `DEV_API_TARGET` | Local Vite proxy override, set in `frontend/.env` if needed |
-| `VITE_API_BASE_URL` | Public API origin set at build time. Leave empty for a same-origin API proxy. The client appends `/api/v1`. |
+| `VITE_API_BASE_URL` | Optional direct API origin in Vite development. Production requests always use the relative `/api/v1` path. |
 | `VITE_MAP_TILE_URL`, `VITE_MAP_ATTRIBUTION` | Optional public map tile provider and attribution |
 
 Alembic revision `0005` is the current project head. Review the connected database and back it up before applying migrations in production. Pre-existing unowned trips remain inaccessible through anonymous endpoints.
@@ -126,19 +126,61 @@ Create a draft at `POST /api/v1/trips`. The routes below are relative to `/api/v
 - Refine via `POST /messages`, `POST /refinement` or `POST /runs/refinement`. Use `PATCH /expenses` and `PATCH /allocations` for structured budget changes.
 - Retrieve `GET /itineraries`, `GET /itineraries/{version}` or `GET /itineraries/history`. Restore with `POST /itineraries/restore`, passing the target version and current `expected_version`.
 
-## Deployment preparation
+## Deploy one Docker web service on Render
 
-| Component | Hosting configuration |
+The Docker build uses Node 24 and `npm ci` for the frontend. The Python 3.11 runtime contains the compiled site, FastAPI and Alembic. A single Uvicorn worker serves both the UI and `/api/v1` on the same origin. A browser navigation to `/`, `/trips/{id}` or `/trips/{id}/itinerary` loads the SPA. JSON clients can still get API metadata at `/`. OpenAPI, API errors, health and SSE are served by their existing routes.
+
+### Prepare an isolated Neon database
+
+1. Create a new production Neon project or empty isolated branch and database. Keep the existing development database separate. In Neon, confirm the project, branch and database names before copying either connection string.
+2. Store the **production** direct TLS URL as `DATABASE_DIRECT_URL` in a local environment file outside this repository. Use the same isolated database's pooled TLS URL for Render's `DATABASE_URL`.
+3. Build the image and run Alembic once from a machine with Docker and network access to that isolated database. Use the env file from step 2. An empty database reports no current revision before the upgrade. Verify that the revision is `0005 (head)` and that Alembic finds no new operations afterward.
+
+```powershell
+docker build -t traveller-ai .
+$migrationEnv = Read-Host "Absolute path to the isolated production migration environment file"
+docker run --rm --env-file "$migrationEnv" traveller-ai python -m alembic current
+docker run --rm --env-file "$migrationEnv" traveller-ai python -m alembic upgrade head
+docker run --rm --env-file "$migrationEnv" traveller-ai python -m alembic current
+docker run --rm --env-file "$migrationEnv" traveller-ai python -m alembic check
+```
+
+Free web services do not have a pre-deploy command. Run migrations explicitly outside the service before deploying new schema revisions. The image startup command does not migrate. [Render deployment steps](https://render.com/docs/deploys)
+
+Trips, itinerary versions, conversations, run status and usage counters are stored in Neon. Do not attach a disk. Use the same production database across redeploys. A new database starts with an empty usage ledger. If reusing existing provider credentials, stop generation on the old deployment and either preserve the applicable counters or cut over after the shared quota windows, including the monthly window, have rolled over. Keep the provider limits in effect across environments.
+
+### Render dashboard settings
+
+Use `render.yaml` as a Blueprint or enter these settings under **New → Web Service**. Both paths can trigger an initial deploy during creation. Wait until you have verified the image and migrated the isolated database.
+
+| Setting | Value |
 | --- | --- |
-| Render API | Repository root. Build with `python -m pip install -r requirements.txt`. Start with `python -m uvicorn api.main:app --host 0.0.0.0 --port $PORT`. Pin a compatible Python 3.11 runtime and use `/api/v1/health` as the process health check. |
-| Cloudflare Pages frontend | Root directory `frontend`, build command `npm run build`, output `dist`. Use the lockfile and pin Node 24. Serve React routes through the SPA fallback while routing `/api/*` separately. |
-| Neon | Configure TLS runtime connectivity and an optional direct migration URL in the backend environment. Verify the target revision and run migrations as a controlled release step. |
+| Service name | `traveller-ai` |
+| Source and branch | This GitHub repository and your approved release branch |
+| Language and instance type | **Docker**, **Free** |
+| Region | **Singapore**, matching the Blueprint |
+| Root directory and Docker context | Repository root, context `.` |
+| Dockerfile path | `./Dockerfile` |
+| Docker Command | Leave blank to use the image CMD |
+| Health Check Path | `/api/v1/health` |
+| Instances, disk and Auto-Deploy | One instance, no disk, **Off** |
 
-See the [Render FastAPI guide](https://render.com/docs/deploy-fastapi) and [Cloudflare Pages build configuration](https://developers.cloudflare.com/pages/configuration/build-configuration/).
+Render supplies `PORT` (default `10000`). The image binds `0.0.0.0:$PORT` with one worker and reload disabled. See the [Render Docker guide](https://render.com/docs/docker), [Blueprint reference](https://render.com/docs/blueprint-spec) and [Free service limits](https://render.com/docs/free).
 
-**Configure HTTPS and browser ownership before going public.** A same-origin `/api/*` proxy is the simplest fit. Leave `VITE_API_BASE_URL` blank and forward request cookies, `Origin`, `X-Traveller-CSRF`, `Last-Event-ID` and response `Set-Cookie`. Stream SSE without buffering or caching. Alternatively, use same-site HTTPS custom domains and set the exact frontend origin in `TRAVELLER_CORS_ORIGINS`. Default `pages.dev` and `onrender.com` domains are cross-site. The current `SameSite=Lax` cookie will not support credentialed cross-site API fetches there, and CORS alone cannot fix that.
+| Runtime environment variable | Render setting |
+| --- | --- |
+| `DATABASE_URL` | Pooled TLS URL for the isolated production Neon database |
+| `GROQ_API_KEY`, `TAVILY_API_KEY`, `ORS_API_KEY`, `GEOAPIFY_API_KEY` | Set the server-side provider credentials in the dashboard |
+| `TRAVELLER_CORS_ORIGINS` | JSON array containing the exact public HTTPS origin, for example `["https://traveller-ai.onrender.com"]`. Use the actual assigned hostname and omit the trailing slash. |
+| `TRAVELLER_SESSION_COOKIE_SECURE` | `true` |
+| `TRAVELLER_DEBUG` | `false` |
+| `TRAVELLER_DAILY_GENERATION_LIMIT` | `4` |
+| `RESEARCH_RETENTION_ENABLED` | `false` unless the eligible-source retention rules have been reviewed |
+| `TRAVELLER_SERVE_FRONTEND` | `true`, inherited from the image |
 
-Keep secure cookies on and debug off. Start with one API instance because background work and additional accommodation results have process-local behavior. Before release, verify TLS, exact origins, cookie issuance and reuse, cross-session denial, CSRF rejection, SPA reloads, SSE reconnection, database revision and read-only persistence checks. Review the public repository license and provider terms before publishing.
+Keep `DATABASE_DIRECT_URL` on the migration machine and keep `TRAVELLER_API_PREFIX` at its default `/api/v1`. The production frontend needs no Vite credentials or API host. The public service uses the existing host-only `Secure`, `HttpOnly`, `SameSite=Lax` session cookie, exact origins, and `X-Traveller-CSRF: 1` on writes. Keep the framework's bounded input fields and existing database-backed admission and provider quotas. The application does not set an overall HTTP body-size cap.
+
+Before going public, smoke-test the local image with `docker run --rm -e PORT=10000 -p 127.0.0.1:10000:10000 traveller-ai`. Check the home page, a trip deep link, `/api/v1/health` and `/docs`. After the authorized Render deploy, verify HTTPS cookies and session isolation, database connectivity, CSRF rejection, and an SSE connection and reconnect on the same public hostname. The health endpoint checks the API process. It does not check Neon or provider connectivity. Free service cold starts and process restarts can delay or interrupt active runs.
 
 ## Known limitations
 

@@ -1,9 +1,11 @@
 import logging
+from pathlib import Path
 
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import DataError, IntegrityError, OperationalError, SQLAlchemyError, TimeoutError
 
 from api.router import api_router
@@ -31,6 +33,8 @@ app.add_middleware(
     allow_credentials=True,
 )
 app.include_router(api_router)
+
+FRONTEND_DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 
 
 @app.exception_handler(TripNotFoundError)
@@ -87,6 +91,34 @@ async def handle_stored_trip_data_error(request: Request, exc: StoredTripDataErr
     return JSONResponse(status_code=500, content={"detail": "Stored trip requirements cannot be read."})
 
 
-@app.get("/", summary="Get application information")
-def root() -> dict[str, str]:
+@app.get("/", summary="Get application information", response_model=dict[str, str])
+def root(request: Request) -> dict[str, str] | FileResponse | JSONResponse:
+    if settings.serve_frontend:
+        if "text/html" in request.headers.get("accept", ""):
+            return frontend_index()
+        return JSONResponse({"name": settings.app_name, "version": settings.app_version}, headers={"Vary": "Accept"})
     return {"name": settings.app_name, "version": settings.app_version}
+
+
+def frontend_index() -> FileResponse:
+    return FileResponse(FRONTEND_DIST / "index.html", headers={"Cache-Control": "no-cache", "Vary": "Accept"})
+
+
+if settings.serve_frontend:
+    if not settings.session_cookie_secure:
+        raise RuntimeError("Production frontend serving requires secure session cookies.")
+    if not (FRONTEND_DIST / "index.html").is_file():
+        raise RuntimeError("Build the frontend before enabling production frontend serving.")
+
+    app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="frontend-assets")
+    app.add_api_route("/trips/{trip_id}", frontend_index, methods=["GET", "HEAD"], include_in_schema=False)
+    app.add_api_route("/trips/{trip_id}/itinerary", frontend_index, methods=["GET", "HEAD"], include_in_schema=False)
+
+    @app.api_route("/{filename}", methods=["GET", "HEAD"], include_in_schema=False)
+    def frontend_public_file(filename: str) -> FileResponse:
+        if filename == "index.html":
+            return frontend_index()
+        public_file = (FRONTEND_DIST / filename).resolve()
+        if public_file.parent != FRONTEND_DIST or not public_file.is_file() or filename.startswith("."):
+            raise HTTPException(status_code=404, detail="Not Found")
+        return FileResponse(public_file)

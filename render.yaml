@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: traveller-ai
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    autoDeployTrigger: "off"
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: TRAVELLER_SESSION_COOKIE_SECURE
+        value: "true"
+      - key: TRAVELLER_DEBUG
+        value: "false"
+      - key: TRAVELLER_DAILY_GENERATION_LIMIT
+        value: "4"
+      - key: RESEARCH_RETENTION_ENABLED
+        value: "false"
+      - key: TRAVELLER_CORS_ORIGINS
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: ORS_API_KEY
+        sync: false
+      - key: GEOAPIFY_API_KEY
+        sync: false
